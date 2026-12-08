@@ -5,11 +5,14 @@ description = "AI email automation platform - backend API and workers"
 requires-python = ">=3.12"
 dependencies = [
     "alembic>=1.20.1",
+    "argon2-cffi>=25.1.0",
     "celery[redis]>=5.7.0",
+    "email-validator>=2.4.0",
     "fastapi>=0.165.2",
     "pgvector>=0.5.1",
     "psycopg[binary]>=3.3.9",
     "pydantic-settings>=2.16.4",
+    "pyjwt>=2.15.1",
     "redis>=8.2.0",
     "sentry-sdk>=3.0.2",
     "sqlalchemy[asyncio]>=2.0",
@@ -40,7 +43,7 @@ select = ["E", "F", "W", "I", "B", "UP", "N", "S", "ASYNC", "RUF"]
 ignore = []
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101"]
+"tests/**" = ["S101", "S105", "S106"]
 
 [tool.mypy]
 python_version = "3.12"

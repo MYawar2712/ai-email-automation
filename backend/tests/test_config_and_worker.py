@@ -9,6 +9,8 @@ def test_settings_read_from_environment(monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://u:p@db:5432/x")
     monkeypatch.setenv("REDIS_URL", "redis://cache:6379/1")
     monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("COOKIE_SECURE", "true")
+    monkeypatch.setenv("JWT_SECRET_KEY", "x" * 40)
     settings = Settings(_env_file=None)
     assert str(settings.database_url) == "postgresql+psycopg://u:p@db:5432/x"
     assert str(settings.redis_url) == "redis://cache:6379/1"

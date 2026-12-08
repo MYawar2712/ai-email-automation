@@ -58,6 +58,21 @@ backend/app/
 migrations/      Alembic (every schema change)
 ```
 
+## Auth and tenancy (Phase 1)
+
+- **Cookies only.** `access_token` (JWT, 15 min, path `/`), `refresh_token` (opaque, 30 days,
+  path `/api/v1/auth`), both httpOnly + SameSite=Lax (+ Secure in production). `has_session` is a
+  non-secret hint used only by `frontend/src/proxy.ts` for redirects.
+- **Refresh rotation.** Each refresh revokes the presented token and issues a new one in the same
+  family. Presenting an already-rotated token outside a 10 s grace window revokes the whole family.
+- **Per-request context.** `get_current_context` decodes the access token, then re-loads user +
+  membership + organization, so deactivation or removal takes effect immediately.
+- **Tenant scoping.** Organization-owned data is read/written only through `OrgScopedRepository`
+  subclasses constructed with the context's `organization_id`. Routes act on "the current
+  organization"; there are no endpoints that take another organization's id.
+- **CSRF.** SameSite=Lax plus an Origin/Referer allow-list (`CORS_ORIGINS`) on non-GET requests.
+- **Signup** is open only while no users exist (or `ALLOW_REGISTRATION=true`).
+
 ## Reliability rules
 
 - Celery: `acks_late`, `reject_on_worker_lost`, prefetch 1, soft/hard time limits, JSON only.

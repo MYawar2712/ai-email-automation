@@ -1,4 +1,7 @@
-"""Import every ORM model module here so Alembic autogenerate can see it.
+"""Import every ORM model module here so Alembic autogenerate can see it."""
 
-No models exist yet (Phase 0). Phase 1 adds users, organizations and memberships.
-"""
+from app.modules.auth.models import RefreshToken
+from app.modules.organizations.models import Organization, OrganizationMember, OrganizationRole
+from app.modules.users.models import User
+
+__all__ = ["Organization", "OrganizationMember", "OrganizationRole", "RefreshToken", "User"]

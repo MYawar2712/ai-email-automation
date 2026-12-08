@@ -7,8 +7,10 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from redis.asyncio import Redis
 
-from app.api.routes import health
+from app.api.routes import auth, health, organizations
 from app.core.config import Settings, get_settings
+from app.core.csrf import make_csrf_middleware
+from app.core.exceptions import register_exception_handlers
 from app.core.logging import configure_logging
 from app.core.observability import configure_sentry
 from app.database.session import create_engine, create_session_factory
@@ -37,6 +39,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         redoc_url=None,
         openapi_url=None if settings.is_production else "/openapi.json",
     )
+    app.state.settings = settings
+    register_exception_handlers(app)
+    app.middleware("http")(make_csrf_middleware(settings.cors_origins))
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
@@ -44,7 +49,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
-    app.include_router(health.router, prefix=settings.api_prefix)
+    for router in (health.router, auth.router, organizations.router):
+        app.include_router(router, prefix=settings.api_prefix)
     return app
 
 
