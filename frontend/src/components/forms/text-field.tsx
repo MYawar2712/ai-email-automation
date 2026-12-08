@@ -7,7 +7,7 @@ import { Label } from "@/components/ui/label";
 type Props = {
   id: string;
   label: string;
-  registration: UseFormRegisterReturn;
+  registration?: UseFormRegisterReturn;
   error?: FieldError;
   hint?: string;
 } & Omit<ComponentProps<"input">, "id" | "name">;

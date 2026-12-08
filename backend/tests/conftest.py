@@ -1,6 +1,7 @@
 import asyncio
 import os
 import sys
+import uuid
 from collections.abc import AsyncIterator, Callable, Iterator, Mapping
 from typing import Any
 
@@ -14,11 +15,15 @@ from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings, get_settings
+from app.database import models as _all_models  # noqa: F401  (register all tables)
+from app.database.base import Base
 from app.database.session import create_engine, create_session_factory
 from app.main import create_app
+from tests.fakes import FakeEmbedder, FakeLLM, FakeMailbox, RecordingQueue
 
 TEST_DB_NAME = "email_automation_test"
 TEST_JWT_SECRET = "test-secret-" + "x" * 40
+TEST_FERNET_KEY = "kLDu1mo5y-tJ4uI2vHaRZ0XKY9u5iS4jZ0ivn3xFJ0c="
 
 
 def pytest_asyncio_loop_factories(config: Any, item: Any) -> Mapping[str, Callable[[], Any]]:
@@ -40,6 +45,15 @@ def _base_settings(**overrides: Any) -> Settings:
         "jwt_secret_key": TEST_JWT_SECRET,
         "allow_registration": False,
         "login_rate_limit_attempts": 3,
+        "token_encryption_key": TEST_FERNET_KEY,
+        # Never use real provider keys from .env in tests.
+        "groq_api_key": None,
+        "jina_api_key": None,
+        "google_client_id": "test-client-id.apps.googleusercontent.com",
+        "google_client_secret": "test-client-secret",
+        "google_pubsub_topic": None,
+        "google_pubsub_subscription": None,
+        "google_service_account_file": None,
     }
     values.update(overrides)
     return Settings(**values)
@@ -112,9 +126,8 @@ async def db_app(migrated_test_database: str, test_settings: Settings) -> AsyncI
     except Exception as exc:
         pytest.skip(f"Redis not reachable ({type(exc).__name__}); run `docker compose up -d redis`")
     async with engine.begin() as conn:
-        await conn.exec_driver_sql(
-            "TRUNCATE refresh_tokens, organization_members, organizations, users CASCADE"
-        )
+        tables = ", ".join(t.name for t in Base.metadata.sorted_tables)
+        await conn.exec_driver_sql(f"TRUNCATE {tables} CASCADE")
     await redis.flushdb()
     app.state.session_factory = create_session_factory(engine)
     app.state.redis = redis
@@ -135,3 +148,55 @@ async def api(db_app: FastAPI) -> AsyncIterator[AsyncClient]:
 def db_session_factory(db_app: FastAPI) -> async_sessionmaker[AsyncSession]:
     factory: async_sessionmaker[AsyncSession] = db_app.state.session_factory
     return factory
+
+
+@pytest.fixture
+def fake_llm(db_app: FastAPI) -> "FakeLLM":
+    from app.api.dependencies import get_llm
+
+    llm = FakeLLM()
+    db_app.dependency_overrides[get_llm] = lambda: llm
+    return llm
+
+
+@pytest.fixture
+async def owner(api: AsyncClient) -> AsyncClient:
+    """`api` client signed in as the organization owner."""
+    resp = await api.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "owner@example.com",
+            "password": "a-long-enough-password",
+            "full_name": "Olive Owner",
+            "organization_name": "Acme Ltd",
+        },
+    )
+    assert resp.status_code == 204, resp.text
+    return api
+
+
+@pytest.fixture
+def mailbox(db_app: FastAPI) -> FakeMailbox:
+    box = FakeMailbox()
+    db_app.state.provider_for = box.provider
+    return box
+
+
+@pytest.fixture
+def queue(db_app: FastAPI) -> RecordingQueue:
+    q = RecordingQueue()
+    db_app.state.task_queue = q
+    return q
+
+
+@pytest.fixture
+def embedder(db_app: FastAPI) -> FakeEmbedder:
+    e = FakeEmbedder()
+    db_app.state.embedder = e
+    return e
+
+
+@pytest.fixture
+async def org_id(owner: AsyncClient) -> Any:
+    me = (await owner.get("/api/v1/auth/me")).json()
+    return uuid.UUID(me["organization"]["id"])

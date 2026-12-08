@@ -3,17 +3,21 @@
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
-from typing import Annotated
+from datetime import datetime
+from typing import Annotated, Protocol
 
 from fastapi import Depends, Request
 from redis.asyncio import Redis
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai.providers import LLMNotConfiguredError, LLMProvider, build_llm_provider
 from app.core.config import Settings
-from app.core.exceptions import AuthenticationError, PermissionDeniedError
+from app.core.exceptions import AIUnavailableError, AuthenticationError, PermissionDeniedError
 from app.core.rate_limit import RateLimiter
 from app.core.security import InvalidTokenError, decode_access_token
+from app.modules.emails.outbound import ProviderFor
+from app.modules.knowledge_base.embeddings import EmbeddingProvider, build_embedding_provider
 from app.modules.organizations.models import Organization, OrganizationMember, OrganizationRole
 from app.modules.users.models import User
 
@@ -102,3 +106,71 @@ def require_roles(
         return ctx
 
     return _check
+
+
+def get_llm(request: Request) -> LLMProvider:
+    """Lazily build the LLM provider once per process; 503 if no key is configured."""
+    llm: LLMProvider | None = getattr(request.app.state, "llm", None)
+    if llm is None:
+        settings: Settings = request.app.state.settings
+        try:
+            llm = build_llm_provider(settings)
+        except LLMNotConfiguredError as exc:
+            raise AIUnavailableError(
+                "The AI provider is not configured. Add GROQ_API_KEY to backend/.env."
+            ) from exc
+        request.app.state.llm = llm
+    return llm
+
+
+class TaskQueue(Protocol):
+    """Enqueues background work. Celery in production; a recorder in tests."""
+
+    def sync_account(self, account_id: uuid.UUID) -> None: ...
+
+    def process_email(self, email_id: uuid.UUID) -> None: ...
+
+    def send_draft_at(self, draft_id: uuid.UUID, eta: datetime) -> None: ...
+
+    def index_document(self, document_id: uuid.UUID) -> None: ...
+
+
+def get_task_queue(request: Request) -> TaskQueue:
+    queue: TaskQueue | None = getattr(request.app.state, "task_queue", None)
+    if queue is None:
+        from app.workers.tasks.email import dispatch  # imported lazily: pulls in Celery
+
+        queue = dispatch
+        request.app.state.task_queue = queue
+    return queue
+
+
+Tasks = Annotated[TaskQueue, Depends(get_task_queue)]
+LLM = Annotated[LLMProvider, Depends(get_llm)]
+
+
+def get_provider_for(request: Request) -> ProviderFor:
+    """Factory for authenticated mailbox clients (overridden with fakes in tests)."""
+    factory: ProviderFor | None = getattr(request.app.state, "provider_for", None)
+    if factory is not None:
+        return factory
+    from app.modules.email_accounts.service import provider_for_account
+
+    settings: Settings = request.app.state.settings
+    session_factory = request.app.state.session_factory
+    return lambda account_id: provider_for_account(session_factory, settings, account_id)
+
+
+def get_embedder(request: Request) -> EmbeddingProvider | None:
+    embedder: EmbeddingProvider | None = getattr(request.app.state, "embedder", None)
+    if embedder is None:
+        settings: Settings = request.app.state.settings
+        if settings.jina_api_key is None:
+            return None
+        embedder = build_embedding_provider(settings)
+        request.app.state.embedder = embedder
+    return embedder
+
+
+Providers = Annotated[ProviderFor, Depends(get_provider_for)]
+Embedder = Annotated[EmbeddingProvider | None, Depends(get_embedder)]

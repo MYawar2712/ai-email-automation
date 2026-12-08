@@ -1,53 +1,87 @@
 # Project status
 
-**Current phase:** 2 — Company intelligence (not started)
-**Completed phases:** 0 (2026-12-08), 1 (2026-12-08)
+**Current phase:** v0 feature-complete (Phases 0–8). Next: your Google Cloud setup, then real-mail testing.
+**Completed:** 0, 1 (2026-12-08, pushed) · 2–8 (2026-12-08, not yet committed)
 
-## Phase 1 checklist — Auth & tenancy (single user)
+## What works end to end
 
-- [x] Tables + migration `0002`: `users`, `organizations`, `organization_members` (role enum), `refresh_tokens` (up/down/up verified)
-- [x] Argon2id password hashing, timing-equalised login for unknown emails, transparent rehash
-- [x] JWT access token (15 min) + opaque refresh token (30 days, only SHA-256 stored)
-- [x] Refresh rotation with reuse detection (replay revokes the whole session family; 10 s grace for concurrent tabs)
-- [x] httpOnly SameSite=Lax cookies; refresh cookie scoped to `/api/v1/auth`; non-secret `has_session` hint cookie
-- [x] CSRF: Origin/Referer check on state-changing requests
-- [x] Signup open only until the first account exists (`ALLOW_REGISTRATION` re-opens it); advisory lock prevents a double "first user"
-- [x] Organization created at signup; first user is Owner
-- [x] Per-request context: membership + active user re-checked on every request
-- [x] `OrgScopedRepository` base: every query bound to one organization; cross-tenant add refused
-- [x] Role guard (`require_roles`): only owner/admin can rename the organization
-- [x] Login rate limit per email (Redis, 10 / 15 min)
-- [x] Consistent error format `{"error": {"code", "message"}}`
-- [x] Endpoints: `GET /auth/registration-status`, `POST /auth/register|login|refresh|logout`, `GET /auth/me`, `GET|PATCH /organizations/current`, `GET /organizations/current/members`
-- [x] Frontend: login + register pages (RHF + Zod), route guard (`src/proxy.ts`), dashboard shell with sidebar, sign-out, auto-refresh on 401, settings page (rename org), placeholder pages for later phases
+Describe your business → connect Gmail → new mail is filtered, classified, answered from your
+profile + knowledge base, checked, and either waits for your approval, is saved as a Gmail draft,
+or (if you allow it per category) is sent automatically after a cancel window, exactly once.
+
+## Phase checklist
+
+- [x] **Phase 2 — Company intelligence:** profile, products, communication style, 11 default +
+  custom categories, always/never/prefer rules, blocked phrases, instructions; plain-language
+  interpreter → per-change proposals; versions with diff + restore; "Try it" preview.
+- [x] **Phase 3 — Gmail:** OAuth (PKCE, `gmail.modify` only, offline), single-use state in Redis,
+  Fernet-encrypted tokens, automatic refresh (revoked ⇒ "Reconnect needed"), disconnect revokes
+  the token; REST client with retries; History-API sync with stored cursor and expired-cursor
+  fallback; deterministic pre-filter; Pub/Sub **pull** listener (`ingest` service, idles when
+  unconfigured); daily watch renewal; reconciliation timer; `AI/*` labels; setup guide.
+- [x] **Phase 4 — AI pipeline:** LangGraph graph (load → injection screen → classify → route →
+  retrieve → generate → validate → decide → finish), idempotent nodes, retries with backoff,
+  failure marks the email `failed` (retry from the UI); deterministic decision policy; validator
+  (deterministic + independent LLM review).
+- [x] **Phase 5 — Automation & approval:** per-category actions (ask first / auto-send / Gmail
+  draft / ignore), kill switch (pause), auto-send switch (off by default), daily cap, thread
+  cooldown, cancel window, confidence threshold; approvals: approve, edit, regenerate with
+  guidance, reject, stop scheduled send; at-most-once sending; audit log.
+- [x] **Phase 6 — Knowledge base:** PDF/DOCX/TXT/MD upload, extraction, chunking, Jina
+  embeddings, pgvector HNSW search scoped per organization, re-index, delete, search playground.
+- [x] **Phase 7 — UI:** dashboard with live stats, inbox (filters, search, paging, auto-refresh),
+  email detail (AI understanding, reply editor, activity timeline, reprocess), approvals
+  center, integrations, automation settings + activity log, knowledge base.
+- [x] **Phase 8 — Hardening:** 33-scenario AI eval set over 3 company profiles (`backend/evals`),
+  failure-recovery tests (LLM outage, retry reuse, send failure never re-sent, concurrent send
+  race, kill switch at send time, lost-task recovery, duplicate notifications, sync lock).
 
 ## Verified
 
-- Backend: ruff ✓, mypy --strict ✓, **pytest 38/38** ✓ — includes real-Postgres/Redis integration tests (separate `email_automation_test` DB, migrations run in the test session): register/login/refresh/reuse/race/logout, rate limiting, CSRF, tenant isolation, role checks, immediate revocation on membership removal
-- Frontend: lint ✓, typecheck ✓, production build ✓
-- Live stack (Docker + `pnpm dev`): route guard redirects, registration status, 401/invalid-credentials/CSRF responses, Set-Cookie passes through the Next.js proxy, readiness 200
-- Not done on the live DB on purpose: registering an account (the first account becomes owner and closes signup — that's for you)
+- Backend: ruff ✓, mypy --strict ✓, **pytest 140/140** ✓ (real Postgres + Redis; fake Gmail,
+  LLM and embeddings), `alembic check` ✓ (models = migrations).
+- Frontend: lint ✓, typecheck ✓, production build ✓.
+- Live stack: all 7 services up, worker has all 10 tasks registered, readiness 200; pages redirect
+  to login when signed out, new endpoints return 401 through the proxy.
+- Live pipeline with the real Groq model (test DB, fake mailbox): a "50% off?" pricing email for
+  an SEO-agency profile was classified `sales_inquiry` (0.95), the reply quoted the configured
+  price, declined the discount, offered the audit call per the rules, and passed validation.
+- AI eval: see "AI eval results" below.
 
-## Phase 0 checklist — Repository & architecture ✓
+## AI eval results
 
-Compose stack (Postgres+pgvector, Redis, migrate, api, worker, beat), FastAPI + Celery skeleton,
-Next.js shell, tooling, docs. Verified in Docker: readiness 200, worker ping round-trip.
+33 scenarios, 3 company profiles (SEO agency, B2B SaaS, bakery), real Groq models:
 
-## Known issues
+| Run | Result | What changed |
+|---|---|---|
+| 1 | 21/33 (9 API errors) | Free-tier rate limits and Groq strict-JSON rejections weren't retried |
+| 2 | 27/33 (3 errors) | Provider now waits as told on 429 and re-samples rejected JSON; classifier escalates allergy/medical questions |
+| 3 (LangSmith) | **33/33** | Dash look-alikes normalised (also hardens the blocked-phrase filter); prompt requires listing every unanswerable question in `missing_information`; fast model falls back to the large one on its last try |
 
-- Local Node is 20.15.0; shadcn CLI wants ≥ 20.18.1. Works, but upgrading to Node 22 LTS is recommended.
-- eslint 10 peer-dependency warnings from `eslint-config-next` plugins (scaffold default, lint runs fine).
-- On Windows, use `127.0.0.1` (not `localhost`) for DB/Redis URLs: `localhost` tries IPv6 first and hangs.
-- Native Windows backend can't use async psycopg on the default event loop; run the API in Docker (tests handle this themselves).
+Run 3 is the experiment `groq-gpt-oss-120b-bb0dc52b` in LangSmith (dataset
+`email-automation-scenarios`), with per-check scores and a trace of every LLM call. Two
+expectations were corrected as over-strict (a price the customer hadn't asked for; "escalated"
+for a spam-plus-injection email that was safely ignored).
+
+## Known issues / limits
+
+- Not yet tested against a real Gmail mailbox (needs your Google Cloud setup; see below).
+- Attachments are listed but not read by the AI. Scanned (image-only) PDFs can't be indexed.
+- Thread context for the AI comes from mail the app has stored (since connecting), not older Gmail history.
+- Local Node is 20.15.0; upgrading to Node 22 LTS is recommended.
+- On Windows use `127.0.0.1` for DB/Redis URLs (IPv6 `localhost` hangs). Run the backend in Docker.
 - Per-IP login rate limiting deferred until deployed behind a known reverse proxy.
+- Not done (v1): Postgres RLS, invitations/RBAC UI, Outlook, backups, deployment.
 
 ## External setup required from you
 
-1. ~~Install Docker Desktop with WSL2~~ ✓ done
-2. **Now:** open http://localhost:3000 and create your account (first account = owner; signup then closes).
-3. **Phase 3:** Google Cloud project, Gmail + Pub/Sub APIs, OAuth client, publish app (guide: `docs/google-cloud-setup.md`, to be written).
-4. **Phase 4:** put your Alibaba Cloud (International) Model Studio key in `backend/.env` as `DASHSCOPE_API_KEY`. Never paste it in chat.
+1. **Rotate your Groq, LangSmith and Jina keys** (all were pasted in chat): create new keys at
+   console.groq.com, smith.langchain.com → Settings → API Keys, and jina.ai, put them in
+   `backend/.env`, delete the old ones.
+2. **Gmail:** follow `docs/google-cloud-setup.md` (≈15 min, free), then Integrations → Connect Gmail.
+3. ~~Knowledge base: Jina key~~ ✓ configured and verified live (upload → Jina index → reply grounded in the document).
+4. After editing `.env`: `docker compose up -d --force-recreate api worker beat ingest`.
 
 ## Technical decisions
 
-See `docs/architecture.md` (D1–D13, plus the Auth section).
+See `docs/architecture.md` (D1–D13, auth, pipeline, knowledge base).

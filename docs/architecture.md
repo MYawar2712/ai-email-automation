@@ -15,9 +15,9 @@ scoping), but multi-user features are deferred to v1. See `implementation-roadma
                                          ▼                  ▼                  ▼
                                   PostgreSQL+pgvector     Redis      ◄──  Celery worker / beat
                                                                              │
- Gmail ──watch──► Google Pub/Sub ◄──pull── ingestion worker ─────────────────┘
-                                                             │
-                                     Alibaba DashScope (Qwen LLM + text-embedding-v4)
+ Gmail ──watch──► Google Pub/Sub ◄──pull── ingest service ──► Celery tasks ───┘
+                                                                     │
+                                          Groq (gpt-oss LLMs + Prompt Guard)  ·  Jina (embeddings)
 ```
 
 - **Modular monolith.** One backend codebase; the API, the worker and beat are the same image
@@ -32,8 +32,8 @@ scoping), but multi-user features are deferred to v1. See `implementation-roadma
 | D1 | Runs locally via Docker Compose; Next.js runs natively in dev | Personal v0, zero hosting cost, fast hot-reload |
 | D2 | Gmail OAuth app: External, published *In production* without verification | Avoids Testing-mode 7-day refresh-token expiry; verification only needed for public launch |
 | D3 | Pub/Sub **pull** subscription (not push webhook) | No public HTTPS endpoint or OIDC verification needed; works on localhost. Ingestion sits behind an interface so push can be added later |
-| D4 | One Celery task per email runs the whole LangGraph graph with a Postgres checkpointer; separate tasks only for side effects (fetch, draft, send) and scheduled jobs | Avoids two competing orchestrators; retries resume mid-graph; sends are idempotent |
-| D5 | LLM: Qwen via DashScope OpenAI-compatible API (International endpoint); embeddings: `text-embedding-v4` @ 1024 dims; behind a provider abstraction | One key/bill; swap providers via config. Embedding model + dimension stored per chunk |
+| D4 | One Celery task per email runs the whole LangGraph graph. Every node persists its result (classification, draft) and re-uses it on retry, instead of a LangGraph checkpointer. Sending is a separate, never-retried task | A checkpointer would write the decrypted email text into checkpoint tables; DB-backed idempotent nodes give the same "resume after failure" without that |
+| D5 | LLM: Groq (OpenAI-compatible, free tier): `openai/gpt-oss-120b` for replies, `openai/gpt-oss-20b` for classification/review, `llama-prompt-guard-2-86m` for injection scoring. Embeddings: Jina `jina-embeddings-v3` @ 1024 dims. Both behind provider interfaces | Free, fast, strict JSON-schema output. Jina has no chat models, so the LLM stays on Groq. Embedding model stored per chunk |
 | D6 | Email bodies stored, app-level encrypted, 90-day retention (configurable) | Inbox search/thread view need bodies; limits sensitive data at rest |
 | D7 | Tenant isolation: `organization_id` everywhere + repository scoping in v0; Postgres RLS in v1 | Single-user v0; schema avoids a rewrite later |
 | D8 | Auth: httpOnly Secure SameSite cookies, Argon2id, rotating refresh tokens stored in DB | No tokens readable by JS |
@@ -50,11 +50,14 @@ backend/app/
   core/          settings, logging, observability (Sentry with all data collection off)
   api/           dependencies, health checks, routes/
   database/      Base + mixins, session factory, models/ (registered for Alembic)
-  modules/       domain modules (auth, organizations, company_profiles, …) — from Phase 1
-  integrations/  email provider interface + gmail/ — Phase 3
-  ai/            providers, prompts, schemas, classifiers, retrieval, generation, validation — Phase 4
-  workflows/     LangGraph graph, nodes, state — Phase 4
-  workers/       celery_app + tasks/
+  modules/       auth, organizations, users, ai_config, email_accounts, emails (ingestion,
+                 prefilter, outbound, approvals), automation (policy, settings, audit),
+                 knowledge_base (extraction, embeddings, search), validation
+  integrations/  email provider interface + gmail/ (OAuth+PKCE, REST client, MIME)
+  ai/            LLM providers, prompts, schemas, classifier, interpreter, reply generation
+  workflows/     email_pipeline.py (LangGraph graph)
+  workers/       celery_app, jobs.py (async job logic), tasks/, runtime.py, pubsub_listener.py
+evals/           AI quality scenarios (3 company profiles × 11) + runner
 migrations/      Alembic (every schema change)
 ```
 
@@ -72,6 +75,46 @@ migrations/      Alembic (every schema change)
   organization"; there are no endpoints that take another organization's id.
 - **CSRF.** SameSite=Lax plus an Origin/Referer allow-list (`CORS_ORIGINS`) on non-GET requests.
 - **Signup** is open only while no users exist (or `ALLOW_REGISTRATION=true`).
+
+## Email pipeline (Phases 3–5)
+
+```
+Pub/Sub hint / 2-min timer ─► gmail.sync_account (Redis lock per mailbox)
+   History API from stored cursor ─► store (unique per message, body Fernet-encrypted)
+   ─► deterministic pre-filter (skip newsletters, no-reply, bounces, tabs, own mail)
+   ─► pipeline.process_email (Redis lock per email), LangGraph:
+        load ─► screen (Prompt Guard) ─► classify ─► route ─┬─► finish (ignored)
+                                                            └─► retrieve (pgvector) ─► generate
+                                                                ─► validate ─► decide ─► finish
+   finish: Gmail draft + DB draft + status + AI/* label + audit
+        require_approval ─► Approvals page (approve / edit / regenerate / reject)
+        auto_send ─► scheduled (cancel window) ─► pipeline.send_scheduled_draft
+```
+
+- **Decision policy** (`modules/automation/policy.py`) is pure code. The per-category rule
+  decides the path; auto-send needs *all* of: global switch on, category not in
+  {complaint, invoices_payments, meeting_request}, not escalated, validation passed, both
+  confidences ≥ threshold, no missing information, injection score known and ≤ max, no auto-reply
+  in the thread within the cooldown, daily cap not reached. Anything else ⇒ approval.
+- **Validation** (`modules/validation/validator.py`): deterministic checks (recipient, blocked
+  phrases, card/IBAN/secret patterns, placeholders, links or addresses not present in the
+  settings/knowledge/email) plus an independent LLM review (rule violations, unsupported claims).
+- **At-most-once sending** (`modules/emails/outbound.py`): a draft moves to `sending` with a
+  conditional UPDATE (one winner), then Gmail `drafts.send`. A failure marks it `failed` and is
+  never retried automatically. The kill switch is re-checked right before an auto-send.
+- **Pause** keeps new mail in `received`; resuming queues it.
+- **Recovery**: `gmail.reconcile_all` (timer) syncs every mailbox and re-queues emails stuck in
+  `received` (>2 min) or `processing` (>30 min). `pipeline.send_due_drafts` (every minute) sends
+  scheduled drafts whose delayed task was lost. An expired History cursor falls back to listing
+  the last 2 days (still only mail received after connecting).
+
+## Knowledge base (Phase 6)
+
+Upload (PDF/DOCX/TXT/MD ≤10 MB, duplicate by SHA-256 refused) ⇒ text extracted and stored ⇒
+`knowledge.index_document` chunks (~1200 chars, 200 overlap, paragraph-aware) and embeds with
+Jina ⇒ `knowledge_chunks` (pgvector, HNSW cosine index). Retrieval: top 5 chunks within cosine
+distance 0.75, always filtered by `organization_id` and embedding model. Excerpts enter prompts
+inside `<<<KNOWLEDGE … KNOWLEDGE>>>` markers as untrusted data.
 
 ## Reliability rules
 

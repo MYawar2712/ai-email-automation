@@ -35,12 +35,31 @@ class ConflictError(AppError):
     code = "conflict"
 
 
+class AIUnavailableError(AppError):
+    status_code = 503
+    code = "ai_unavailable"
+
+
 class RateLimitedError(AppError):
     status_code = 429
     code = "rate_limited"
 
 
 def register_exception_handlers(app: FastAPI) -> None:
+    from app.ai.providers.base import LLMError
+
+    @app.exception_handler(LLMError)
+    async def _handle_llm_error(_request: Request, _exc: LLMError) -> JSONResponse:
+        return JSONResponse(
+            status_code=502,
+            content={
+                "error": {
+                    "code": "ai_error",
+                    "message": "The AI provider failed to respond correctly. Please try again.",
+                }
+            },
+        )
+
     @app.exception_handler(AppError)
     async def _handle_app_error(_request: Request, exc: AppError) -> JSONResponse:
         return JSONResponse(

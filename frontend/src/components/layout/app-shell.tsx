@@ -45,7 +45,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <span className="truncate">{me.data?.organization.name ?? "AI Email"}</span>
         </div>
         <nav className="flex flex-1 flex-col gap-0.5 p-2" aria-label="Main">
-          {NAV_ITEMS.map(({ href, label, icon: Icon, phase }) => {
+          {NAV_ITEMS.map(({ href, label, icon: Icon }) => {
             const active = pathname === href || pathname.startsWith(`${href}/`);
             return (
               <Link
@@ -60,7 +60,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               >
                 <Icon className="size-4" aria-hidden />
                 <span className="flex-1">{label}</span>
-                {phase && <span className="text-[10px] text-muted-foreground">soon</span>}
               </Link>
             );
           })}

@@ -13,11 +13,27 @@ Prerequisites: Docker Desktop (WSL2), Node 20+ with pnpm, Python 3.12 with uv (o
 cp backend/.env.example backend/.env          # then edit if needed
 cp frontend/.env.example frontend/.env.local
 
-docker compose up --build                     # db, redis, migrations, api, worker, beat
+docker compose up --build                     # db, redis, migrations, api, worker, beat, ingest
 cd frontend && pnpm install && pnpm dev       # http://localhost:3000
 ```
 
 API docs (development): http://localhost:8000/docs
+
+Connect Gmail: follow [docs/google-cloud-setup.md](docs/google-cloud-setup.md).
+Knowledge base: put a free Jina key in `backend/.env` as `JINA_API_KEY`.
+
+## AI quality evaluation
+
+33 scenarios across 3 company profiles, run against the real model (needs `GROQ_API_KEY`):
+
+```bash
+cd backend && uv run python -m evals.run_evals         # local report
+cd backend && uv run python -m evals.langsmith_eval    # same, recorded as a LangSmith experiment
+```
+
+The LangSmith run (needs `LANGSMITH_API_KEY`) syncs the scenarios into the dataset
+`email-automation-scenarios`, traces every LLM call, and scores each run per check. Only the
+synthetic scenarios are sent; live mail is never traced.
 
 ## Checks
 

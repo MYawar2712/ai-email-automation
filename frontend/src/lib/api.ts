@@ -89,3 +89,21 @@ export function apiGet<T>(
 }
 
 export const noContent = z.undefined();
+
+/** multipart/form-data upload (the browser sets the boundary header itself). */
+export async function apiUpload<T>(path: string, form: FormData, schema: z.ZodType<T>): Promise<T> {
+  const post = () => fetch(`/api/v1${path}`, { method: "POST", credentials: "include", body: form });
+  let res = await post();
+  if (res.status === 401 && (await refreshSession())) {
+    res = await post();
+  }
+  if (!res.ok) {
+    throw await toApiError(res);
+  }
+  return schema.parse(await res.json());
+}
+
+/** User-facing message for any error thrown by the API helpers. */
+export function errorMessage(error: unknown, fallback = "Something went wrong."): string {
+  return error instanceof ApiError ? error.message : fallback;
+}

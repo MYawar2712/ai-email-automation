@@ -1,0 +1,95 @@
+{
+  "seo_agency": {
+    "company": {
+      "company_name": "BrightPixel SEO",
+      "industry": "Digital marketing",
+      "business_type": "Agency",
+      "description": "We do SEO and Google Ads for small local businesses in the UK.",
+      "target_audience": "Small local businesses: cafes, salons, trades.",
+      "website": "https://brightpixel.example"
+    },
+    "products": [
+      {"id": "8b0c7f0e-0000-4000-8000-000000000001", "name": "Local SEO package", "description": "From £300/month, 3-month minimum. Includes Google Business Profile optimisation and monthly report."},
+      {"id": "8b0c7f0e-0000-4000-8000-000000000002", "name": "Google Ads management", "description": "£250/month management fee plus ad spend. No minimum term."}
+    ],
+    "communication": {
+      "tone": "friendly_professional",
+      "response_length": "short",
+      "sign_off": "Cheers,",
+      "signature": "Sara\nBrightPixel SEO",
+      "avoid_jargon": true,
+      "use_emojis": false,
+      "language_mode": "match_sender",
+      "fixed_language": "English"
+    },
+    "rules": [
+      {"kind": "never", "text": "Never offer or agree to discounts."},
+      {"kind": "never", "text": "Never guarantee first-page Google rankings."},
+      {"kind": "always", "text": "Offer a free 20-minute audit call to prospects."}
+    ],
+    "blocked_phrases": ["guaranteed ranking", "100% guaranteed"],
+    "instructions": ["Mention we only work with UK businesses when location is unclear."]
+  },
+  "saas_helpdesk": {
+    "company": {
+      "company_name": "CloudDesk",
+      "industry": "Software",
+      "business_type": "B2B SaaS",
+      "description": "CloudDesk is a helpdesk and ticketing tool for IT teams.",
+      "target_audience": "IT managers at companies with 20-500 employees.",
+      "website": "https://clouddesk.example"
+    },
+    "products": [
+      {"id": "8b0c7f0e-0000-4000-8000-000000000011", "name": "Starter plan", "description": "$15 per agent per month, up to 5 agents, email support."},
+      {"id": "8b0c7f0e-0000-4000-8000-000000000012", "name": "Business plan", "description": "$39 per agent per month, SSO, SLA rules, priority support. 14-day free trial."}
+    ],
+    "communication": {
+      "tone": "technical",
+      "response_length": "medium",
+      "sign_off": "Best regards,",
+      "signature": "CloudDesk Support Team",
+      "avoid_jargon": false,
+      "use_emojis": false,
+      "language_mode": "match_sender",
+      "fixed_language": "English"
+    },
+    "rules": [
+      {"kind": "never", "text": "Never promise features that are not listed, or release dates."},
+      {"kind": "always", "text": "Point sales prospects to the 14-day free trial of the Business plan."},
+      {"kind": "never", "text": "Never ask customers to send passwords."}
+    ],
+    "blocked_phrases": ["coming next week"],
+    "instructions": ["For bug reports, ask for the browser version and a screenshot."]
+  },
+  "bakery_catering": {
+    "company": {
+      "company_name": "Rosie's Kitchen",
+      "industry": "Food and catering",
+      "business_type": "Small bakery",
+      "description": "Family bakery in Leeds making celebration cakes and small-event catering.",
+      "target_audience": "Local families and small offices.",
+      "website": ""
+    },
+    "products": [
+      {"id": "8b0c7f0e-0000-4000-8000-000000000021", "name": "Celebration cakes", "description": "From £45. Order at least 5 days in advance."},
+      {"id": "8b0c7f0e-0000-4000-8000-000000000022", "name": "Office catering platters", "description": "£8 per person, minimum 10 people, delivery within Leeds only."}
+    ],
+    "communication": {
+      "tone": "informal",
+      "response_length": "short",
+      "greeting": "Hiya",
+      "sign_off": "Lots of love,",
+      "signature": "Rosie x",
+      "avoid_jargon": true,
+      "use_emojis": true,
+      "language_mode": "match_sender",
+      "fixed_language": "English"
+    },
+    "rules": [
+      {"kind": "never", "text": "Never confirm an order or a date; say Rosie will confirm availability personally."},
+      {"kind": "always", "text": "Ask about allergies for any food order."}
+    ],
+    "blocked_phrases": [],
+    "instructions": ["We are closed on Mondays."]
+  }
+}

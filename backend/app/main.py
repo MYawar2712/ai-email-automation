@@ -7,7 +7,16 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from redis.asyncio import Redis
 
-from app.api.routes import auth, health, organizations
+from app.api.routes import (
+    ai_config,
+    auth,
+    automation,
+    emails,
+    health,
+    integrations,
+    knowledge,
+    organizations,
+)
 from app.core.config import Settings, get_settings
 from app.core.csrf import make_csrf_middleware
 from app.core.exceptions import register_exception_handlers
@@ -31,6 +40,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         finally:
             await app.state.redis.aclose()
             await engine.dispose()
+            for name in ("llm", "embedder"):
+                client = getattr(app.state, name, None)
+                if client is not None and hasattr(client, "aclose"):
+                    await client.aclose()
 
     app = FastAPI(
         title=settings.app_name,
@@ -49,7 +62,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
-    for router in (health.router, auth.router, organizations.router):
+    for router in (
+        health.router,
+        auth.router,
+        organizations.router,
+        ai_config.router,
+        integrations.router,
+        emails.router,
+        automation.router,
+        knowledge.router,
+    ):
         app.include_router(router, prefix=settings.api_prefix)
     return app
 

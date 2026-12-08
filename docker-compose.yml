@@ -3,6 +3,7 @@
 
 x-backend: &backend
   build: ./backend
+  image: email-automation-backend:dev
   env_file: ./backend/.env
   environment:
     # Inside the compose network, services are reached by name, not localhost.
@@ -11,6 +12,9 @@ x-backend: &backend
   volumes:
     - ./backend/app:/app/app
     - ./backend/migrations:/app/migrations
+    # Google service-account key for Pub/Sub (git-ignored). Referenced by
+    # GOOGLE_SERVICE_ACCOUNT_FILE=/app/secrets/<file>.json in backend/.env.
+    - ./backend/secrets:/app/secrets:ro
   depends_on:
     db:
       condition: service_healthy
@@ -74,6 +78,14 @@ services:
   beat:
     <<: *backend
     command: ["celery", "-A", "app.workers.celery_app", "beat", "--loglevel=INFO", "--schedule=/tmp/celerybeat-schedule"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  # Pulls Gmail push notifications from Pub/Sub (idles if Pub/Sub isn't configured).
+  ingest:
+    <<: *backend
+    command: ["python", "-m", "app.workers.pubsub_listener"]
     depends_on:
       migrate:
         condition: service_completed_successfully
