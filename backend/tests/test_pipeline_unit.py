@@ -1,6 +1,8 @@
 """Pure unit tests: pre-filter, MIME, policy, validator, extraction/chunking, Pub/Sub parsing."""
 
 import base64
+import email
+import email.policy
 import io
 import json
 from typing import Any
@@ -102,6 +104,34 @@ def test_reply_mime_has_threading_headers() -> None:
     decoded = base64.urlsafe_b64decode(raw).decode()
     assert "In-Reply-To: <abc@x>" in decoded
     assert "References: <root@x> <abc@x>" in decoded
+
+
+def test_reply_mime_has_html_part_so_paragraphs_reflow_on_mobile() -> None:
+    long_paragraph = "Thank you for reaching out about pricing and discounts. " * 8
+    raw = build_raw_reply(
+        OutgoingReply(
+            from_address=Address("", "me@example.com"),
+            to=[Address("Alice", "alice@x.com")],
+            cc=[],
+            subject="Re: Prices",
+            body_text=(
+                f"Hello Alice,\n\n{long_paragraph.strip()}\n\nKind regards,\nSam <Sales & Support>"
+            ),
+            provider_thread_id="t1",
+            in_reply_to=None,
+            references=None,
+        )
+    )
+    message = email.message_from_bytes(base64.urlsafe_b64decode(raw), policy=email.policy.default)
+    assert message.get_content_type() == "multipart/alternative"
+    plain = message.get_body(preferencelist=("plain",))
+    html = message.get_body(preferencelist=("html",))
+    assert plain is not None and html is not None
+    # Plain text keeps each paragraph as one line; mail clients wrap it to the screen.
+    assert long_paragraph.strip() in plain.get_content()
+    html_body = html.get_content()
+    assert f"<p>{long_paragraph.strip()}</p>" in html_body
+    assert "Kind regards,<br>Sam &lt;Sales &amp; Support&gt;" in html_body
 
 
 # --- Policy -------------------------------------------------------------------------------

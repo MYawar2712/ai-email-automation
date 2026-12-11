@@ -10,6 +10,9 @@ from typing import Any
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+# Register every ORM model so foreign keys (e.g. email_accounts -> users) resolve in workers,
+# which don't import the API routers that otherwise pull these modules in.
+import app.database.models  # noqa: F401
 from app.ai.providers import LLMProvider, build_llm_provider
 from app.core.config import Settings, get_settings
 from app.database.session import create_engine, create_session_factory

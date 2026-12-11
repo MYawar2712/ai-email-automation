@@ -15,12 +15,19 @@ export const EMAIL_STATUSES = [
 
 const LABELS: Record<string, string> = Object.fromEntries(EMAIL_STATUSES);
 
-const VARIANT: Record<string, "default" | "secondary" | "destructive" | "outline"> = {
-  awaiting_approval: "default",
+type Variant = "default" | "secondary" | "destructive" | "outline" | "success" | "warning" | "info" | "brand" | "muted";
+
+const VARIANT: Record<string, Variant> = {
+  received: "muted",
+  processing: "info",
+  awaiting_approval: "warning",
   escalated: "destructive",
+  scheduled: "brand",
+  drafted: "info",
+  sent: "success",
+  ignored: "muted",
+  skipped: "muted",
   failed: "destructive",
-  scheduled: "default",
-  sent: "secondary",
 };
 
 export function StatusBadge({ status }: { status: string }) {

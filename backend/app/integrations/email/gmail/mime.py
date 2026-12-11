@@ -1,6 +1,7 @@
 """Gmail message payload <-> normalized message / RFC 2822 reply."""
 
 import base64
+import html
 import re
 from datetime import UTC, datetime
 from email.message import EmailMessage
@@ -121,6 +122,19 @@ def parse_gmail_message(msg: dict[str, Any]) -> NormalizedMessage:
     )
 
 
+def text_to_html(text: str) -> str:
+    """Plain reply text -> minimal HTML: blank lines split paragraphs, single newlines become <br>.
+
+    Sending an HTML alternative lets paragraphs reflow to the screen width. Plain-text-only mail
+    gets hard-wrapped at ~76 characters by Gmail, which looks broken on phones.
+    """
+    paragraphs = [p.strip("\n") for p in re.split(r"\n\s*\n", text.replace("\r\n", "\n"))]
+    blocks = [
+        "<br>".join(html.escape(line) for line in p.split("\n")) for p in paragraphs if p.strip()
+    ]
+    return "".join(f"<p>{block}</p>" for block in blocks)
+
+
 def build_raw_reply(reply: OutgoingReply) -> str:
     message = EmailMessage()
     message["From"] = formataddr((reply.from_address.name, reply.from_address.email))
@@ -134,4 +148,7 @@ def build_raw_reply(reply: OutgoingReply) -> str:
         refs = f"{reply.references} {reply.in_reply_to}" if reply.references else reply.in_reply_to
         message["References"] = refs.strip()
     message.set_content(reply.body_text)
+    message.add_alternative(
+        f'<div dir="auto">{text_to_html(reply.body_text)}</div>', subtype="html"
+    )
     return base64.urlsafe_b64encode(message.as_bytes()).decode()
