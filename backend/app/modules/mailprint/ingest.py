@@ -64,6 +64,12 @@ class IngestResult:
     feedback_event_id: uuid.UUID | None = None
 
 
+def _base_address(address: str) -> str:
+    """bot+billing@example.com -> bot@example.com (plus-aliases reach the same mailbox)."""
+    local, _, domain = address.strip().lower().partition("@")
+    return f"{local.split('+', 1)[0]}@{domain}"
+
+
 def _exclusion(
     settings: MailPrintSettings, message: NormalizedMessage, recipients: list[str], text: str
 ) -> str | None:
@@ -84,8 +90,8 @@ def _exclusion(
     ):
         return "calendar invite"
     domains = {d.lower().lstrip("@") for d in settings.excluded_domains}
-    contacts = {c.lower() for c in settings.excluded_contacts}
-    if any(domain_of(r) in domains or r in contacts for r in recipients):
+    contacts = {_base_address(c) for c in settings.excluded_contacts}
+    if any(domain_of(r) in domains or _base_address(r) in contacts for r in recipients):
         return "excluded recipient"
     haystack = f"{message.subject}\n{text}".lower()
     for keyword in settings.excluded_keywords:

@@ -458,3 +458,22 @@ async def test_sync_reads_new_sent_mail_only_while_mailprint_is_on(
     mailbox.deliver(second)
     await jobs.sync_account(ctx, queue, account_id)
     assert queue.sent_ingests == [(account_id, [second.provider_message_id], [])]
+
+
+async def test_nested_fields_like_phrases_to_avoid_are_saved(
+    owner: AsyncClient,
+    account_id: uuid.UUID,
+    db_app: Any,
+    test_settings: Settings,
+    fake_llm: FakeLLM,
+    mailbox: FakeMailbox,
+    queue: RecordingQueue,
+) -> None:
+    deliver_history(mailbox)
+    await enable_and_build(owner, _ctx(db_app, test_settings, fake_llm, mailbox), queue, account_id)
+    for phrases in (["per my last email"], ["per my last email", "circle back"]):
+        resp = await owner.put(
+            "/api/v1/mailprint/profile/fields/vocabulary.avoid", json={"value": phrases}
+        )
+        assert resp.is_success, resp.text
+        assert (await profile_fields(owner))["vocabulary.avoid"]["value"] == phrases

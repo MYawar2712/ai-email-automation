@@ -10,6 +10,7 @@ promote:  observations over 60 days with time decay -> a profile change when the
           down for 30 days.
 """
 
+import re
 import uuid
 from collections import Counter, defaultdict
 from dataclasses import dataclass
@@ -77,7 +78,13 @@ class EditAnalysis(BaseModel):
     edits: list[EditItem]
 
 
-_DETERMINISTIC = {"greeting", "sign_off", "length", "contractions"}
+_DETERMINISTIC = {"greeting", "sign_off", "length", "contractions", "phrase_removed"}
+
+
+def normalise_kind(edit: EditItem) -> str:
+    """Only edits outside the known style features can be facts; the model sometimes labels
+    deleting a phrase as a 'content' change, which must not become a fact suggestion."""
+    return "content" if edit.kind == "content" and edit.feature == "other" else "style"
 
 
 @dataclass(frozen=True)
@@ -114,6 +121,10 @@ def deterministic(original: str, final: str) -> list[Obs]:
                 0.8,
             )
         )
+    out += [
+        Obs("style", "phrase_removed", {"text": text, "from": text, "to": ""}, 0.85)
+        for text in removed_phrases(original, final)
+    ]
     oc = sm.message_features(original)["contractions_per_100"]
     fc = sm.message_features(final)["contractions_per_100"]
     if fc - oc >= 1.5:
@@ -121,6 +132,34 @@ def deterministic(original: str, final: str) -> list[Obs]:
     elif oc - fc >= 1.5:
         out.append(Obs("style", "contractions", {"direction": "fewer"}, 0.7))
     return out
+
+
+_HAS_FACT = re.compile(r"\d|https?://|@")
+
+
+def _norm_sentence(text: str) -> str:
+    return re.sub(r"[^\w\s]", "", text.lower()).strip()
+
+
+def removed_phrases(original: str, final: str) -> list[str]:
+    """Short stock sentences the owner deleted ("Thanks for reaching out!"). Exact, so it
+    doesn't depend on the model. Ignored for rewrites (more than 2 removed) and for sentences
+    with numbers or links, which are content rather than style."""
+
+    def split(text: str) -> list[str]:
+        return [s for line in text.split("\n") for s in sm.sentences(line)]
+
+    kept = {_norm_sentence(s) for s in split(final)}
+    # Greeting and sign-off changes are tracked on their own.
+    for edge in (sm.extract_greeting(original), sm.extract_sign_off(original)):
+        if edge:
+            kept.add(_norm_sentence(edge.replace("{first_name}", "").replace("{last_name}", "")))
+    removed = [
+        s.strip() for s in split(original) if _norm_sentence(s) and _norm_sentence(s) not in kept
+    ]
+    if len(removed) > 2:
+        return []
+    return [s for s in removed if len(s.split()) <= 8 and not _HAS_FACT.search(s)]
 
 
 async def llm_edits(
@@ -181,7 +220,8 @@ async def analyse_event(
             edits = []
         explicit = event.outcome != Outcome.SENT_EDITED  # the owner said it in words
         for edit in edits:
-            if edit.kind == "style" and edit.feature in _DETERMINISTIC and not explicit:
+            kind = normalise_kind(edit)
+            if kind == "style" and edit.feature in _DETERMINISTIC and not explicit:
                 continue  # measured exactly above
             value = {
                 "from": edit.before[:300],
@@ -189,7 +229,7 @@ async def analyse_event(
                 "text": (edit.before if edit.feature == "phrase_removed" else edit.after)[:200],
                 "description": edit.description[:300],
             }
-            observations.append(Obs(edit.kind, edit.feature, value, 0.9 if explicit else 0.7))
+            observations.append(Obs(kind, edit.feature, value, 0.9 if explicit else 0.7))
     now = datetime.now(UTC)
     for obs in observations:
         session.add(
@@ -279,6 +319,8 @@ async def _patch(
     f, key = group.feature, group.key
     if f in ("greeting", "sign_off"):
         current = await _current(session, account, context, f) or {"default": "", "variants": []}
+        if current.get("default", "") == key:
+            return None  # already the case: nothing to change
         label = "Open with" if f == "greeting" else "Sign off with"
         if not key:
             title = "Leave out the greeting" if f == "greeting" else "Leave out the sign-off"

@@ -239,3 +239,82 @@ def test_kmeans_separates_obvious_clusters() -> None:
     labels = kmeans(points, 2)
     assert len(set(labels[:5])) == 1 and len(set(labels[5:])) == 1
     assert labels[0] != labels[5]
+
+
+def test_simhash_ignores_changing_reference_numbers() -> None:
+    a = sm.simhash("Thanks, invoice SCR-182 has been checked and recorded against job 4411.")
+    b = sm.simhash("Thanks, invoice INV-887R has been checked and recorded against job 9020.")
+    assert sm.hamming(a, b) <= 3
+
+
+def test_excluding_an_address_also_excludes_its_plus_aliases() -> None:
+    from app.modules.mailprint.ingest import _exclusion
+    from app.modules.mailprint.models import MailPrintSettings
+    from tests.fakes import make_message
+
+    settings = MailPrintSettings(
+        excluded_contacts=["Bot@Example.com"], excluded_domains=[], excluded_keywords=[]
+    )
+    message = make_message()
+    assert _exclusion(settings, message, ["bot+billing@example.com"], "x") == "excluded recipient"
+    assert _exclusion(settings, message, ["bot@example.com"], "x") == "excluded recipient"
+    assert _exclusion(settings, message, ["robot@example.com"], "x") is None
+
+
+def test_greeting_is_only_the_opening_clause() -> None:
+    assert (
+        sm.extract_greeting("Hey Tom! Thanks for reaching out!\n\nSure.", "Tom")
+        == "Hey {first_name}!"
+    )
+    assert sm.extract_greeting("Hi Sam, hope you're well.\n\nYes.", "Sam") == "Hi {first_name},"
+    assert sm.extract_greeting("Dear Ms Patel,\n\nThank you.") == "Dear Ms {last_name},"
+    assert sm.extract_greeting("Thanks for the update, all good.") is None
+
+
+def test_deleting_a_phrase_after_the_greeting_is_not_a_greeting_change() -> None:
+    original = "Hey Tom! Thanks for reaching out!\n\nTuesday works.\n\nCheers,"
+    final = "Hey Tom!\n\nTuesday works.\n\nTalk soon,"
+    features = {o.feature for o in deterministic(original, final)}
+    assert "greeting" not in features
+    assert "sign_off" in features
+
+
+def test_style_features_are_never_treated_as_facts() -> None:
+    from app.modules.mailprint.learning import EditItem, normalise_kind
+
+    removed = EditItem(
+        kind="content",
+        feature="phrase_removed",
+        before="Thanks!",
+        after="",
+        description="Removed a phrase",
+    )
+    fact = EditItem(
+        kind="content",
+        feature="other",
+        before="£40",
+        after="£45",
+        description="The call-out fee is £45",
+    )
+    assert normalise_kind(removed) == "style"
+    assert normalise_kind(fact) == "content"
+
+
+def test_deleted_stock_phrase_is_detected_exactly() -> None:
+    original = "Hey Tom! Thanks for reaching out!\n\nTuesday works, see you at 9.\n\nCheers,"
+    final = "Hey Tom!\n\nTuesday works, see you at 9.\n\nCheers,"
+    removed = [
+        o.value["text"] for o in deterministic(original, final) if o.feature == "phrase_removed"
+    ]
+    assert removed == ["Thanks for reaching out"]
+    # Rewriting most of the email isn't "removing a phrase"; nor are sentences with facts.
+    rewrite = deterministic(
+        "Hi Tom,\n\nThe price is £40. It covers parts. We start Monday. Any questions?\n\nCheers,",
+        "Hi Tom,\n\nCall me instead.\n\nCheers,",
+    )
+    assert not [o for o in rewrite if o.feature == "phrase_removed"]
+
+
+def test_a_replaced_sign_off_is_not_also_a_removed_phrase() -> None:
+    found = deterministic("Hi Tom,\n\nSure.\n\nCheers,", "Hi Tom,\n\nSure.\n\nTalk soon,")
+    assert [o.feature for o in found] == ["sign_off"]

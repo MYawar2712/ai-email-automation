@@ -131,10 +131,15 @@ def get_path(data: dict[str, Any], path: str) -> Any:
 
 
 def set_path(data: dict[str, Any], path: str, value: Any) -> None:
+    """Copy-on-write: nested dicts along the path are copied, never changed in place, so a
+    shallow copy of a stored profile can be edited without touching the stored row (which
+    would hide the change from diffing and from SQLAlchemy)."""
     parts = path.split(".")
     node = data
     for part in parts[:-1]:
-        node = node.setdefault(part, {})
+        child = dict(node.get(part) or {})
+        node[part] = child
+        node = child
     node[parts[-1]] = value
 
 

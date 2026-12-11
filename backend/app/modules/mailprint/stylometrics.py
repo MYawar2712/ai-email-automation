@@ -126,15 +126,22 @@ def templatize_greeting(line: str, recipient_name: str = "") -> str:
     return out
 
 
+_GREETING_CLAUSE = re.compile(r"^(.{2,60}?[,!:.\u2014])(?:\s|$)")
+
+
 def extract_greeting(text: str, recipient_name: str = "") -> str | None:
     lines = _lines(text)
     if not lines:
         return None
     first = lines[0]
-    if len(first.split()) <= 6 and (_GREETING_WORDS.match(first) or first.endswith(",")):
-        if _GREETING_WORDS.match(first):
-            return templatize_greeting(first, recipient_name)
-    return None
+    if not _GREETING_WORDS.match(first):
+        return None
+    # Only the opening clause: "Hey Tom! Thanks for reaching out!" -> "Hey Tom!".
+    clause = _GREETING_CLAUSE.match(first)
+    greeting = clause.group(1) if clause else first
+    if len(greeting.split()) > 6:
+        return None
+    return templatize_greeting(greeting, recipient_name)
 
 
 def extract_sign_off(text: str) -> str | None:
@@ -227,9 +234,15 @@ def message_features(text: str, recipient_name: str = "") -> dict[str, Any]:
     return features
 
 
+_REF_TOKEN = re.compile(r"\b[\w/.-]*\d[\w/.-]*\b")
+_REF = re.compile(r"[^\w#]+")
+
+
 def simhash(text: str) -> int:
-    """63-bit SimHash over word 3-grams (fits a signed BIGINT); near-duplicates stay close."""
-    tokens = [t.lower() for t in words(text)]
+    """63-bit SimHash over word 3-grams (fits a signed BIGINT); near-duplicates stay close.
+    Tokens with digits (invoice numbers, dates, amounts) are folded to "#", so templated
+    messages that differ only in references still look alike."""
+    tokens = [_REF.sub("#", t.lower()) for t in _REF_TOKEN.sub("#", text).split()]
     grams = [" ".join(tokens[i : i + 3]) for i in range(max(len(tokens) - 2, 1))]
     weights = [0] * 63
     for gram in grams:
