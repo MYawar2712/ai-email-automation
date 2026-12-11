@@ -11,6 +11,8 @@ from app.integrations.email.base import (
     HistoryExpiredError,
     HistoryPage,
     MailboxProfile,
+    MessageNotFoundError,
+    MessagePage,
     NormalizedMessage,
     OutgoingReply,
     ReauthorizationRequiredError,
@@ -73,22 +75,30 @@ class GmailProvider:
         )
 
     async def fetch_message(self, message_id: str) -> NormalizedMessage:
-        data = await self._request("GET", f"/messages/{message_id}", params={"format": "full"})
+        try:
+            data = await self._request("GET", f"/messages/{message_id}", params={"format": "full"})
+        except GmailApiError as exc:
+            if exc.status == 404:
+                raise MessageNotFoundError(message_id) from exc
+            raise
         return parse_gmail_message(data)
 
     async def fetch_thread(self, thread_id: str) -> list[NormalizedMessage]:
         data = await self._request("GET", f"/threads/{thread_id}", params={"format": "full"})
         return [parse_gmail_message(m) for m in data.get("messages", [])]
 
-    async def get_message_history(self, start_history_id: str) -> HistoryPage:
+    async def get_message_history(self, start_history_id: str, label: str = "INBOX") -> HistoryPage:
         ids: list[str] = []
+        deleted: list[str] = []
         page_token: str | None = None
         latest = start_history_id
+        # Deletions only matter for sent mail (MailPrint forgets emails the owner deletes).
+        types = ["messageAdded", "messageDeleted"] if label == "SENT" else ["messageAdded"]
         while True:
             params: dict[str, Any] = {
                 "startHistoryId": start_history_id,
-                "historyTypes": "messageAdded",
-                "labelId": "INBOX",
+                "historyTypes": types,
+                "labelId": label,
                 "maxResults": 500,
             }
             if page_token:
@@ -104,10 +114,12 @@ class GmailProvider:
                     mid = added["message"]["id"]
                     if mid not in ids:
                         ids.append(mid)
+                for removed in record.get("messagesDeleted", []):
+                    deleted.append(removed["message"]["id"])
             latest = data.get("historyId", latest)
             page_token = data.get("nextPageToken")
             if not page_token:
-                return HistoryPage(message_ids=ids, history_id=str(latest))
+                return HistoryPage(message_ids=ids, history_id=str(latest), deleted_ids=deleted)
 
     async def list_recent_inbox_ids(self, newer_than_days: int) -> list[str]:
         data = await self._request(
@@ -116,6 +128,30 @@ class GmailProvider:
             params={"q": f"in:inbox newer_than:{newer_than_days}d", "maxResults": 100},
         )
         return [m["id"] for m in data.get("messages", [])]
+
+    async def list_sent_ids(
+        self, newer_than_days: int, page_token: str | None = None, page_size: int = 50
+    ) -> MessagePage:
+        params: dict[str, Any] = {
+            "q": f"in:sent -in:chats -in:drafts newer_than:{newer_than_days}d",
+            "maxResults": page_size,
+        }
+        if page_token:
+            params["pageToken"] = page_token
+        data = await self._request("GET", "/messages", params=params)
+        return MessagePage(
+            message_ids=[m["id"] for m in data.get("messages", [])],
+            next_page_token=data.get("nextPageToken"),
+        )
+
+    async def draft_exists(self, draft_id: str) -> bool:
+        try:
+            await self._request("GET", f"/drafts/{draft_id}", params={"format": "minimal"})
+        except GmailApiError as exc:
+            if exc.status == 404:
+                return False
+            raise
+        return True
 
     # --- writing ------------------------------------------------------------------------
 

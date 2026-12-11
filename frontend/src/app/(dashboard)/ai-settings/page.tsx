@@ -1,5 +1,8 @@
 "use client";
 
+import { Fingerprint } from "lucide-react";
+import Link from "next/link";
+
 import { PageHeader } from "@/components/layout/page-header";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAiConfig, useVersions } from "@/features/ai-config/api";
@@ -34,6 +37,20 @@ export default function AiSettingsPage() {
             : `How the AI writes for ${current.company.company_name || "your company"}. Version ${version}.`
         }
       />
+      <Link
+        href="/mailprint"
+        className="flex items-center gap-3 rounded-lg border bg-primary/5 p-3 text-sm transition-colors hover:bg-primary/10"
+      >
+        <Fingerprint className="size-5 shrink-0 text-primary" />
+        <span>
+          <span className="font-medium">MailPrint</span>
+          <span className="text-muted-foreground">
+            {" "}
+            can learn how you write from your sent emails. It works alongside these settings, and what you set here
+            always wins.
+          </span>
+        </span>
+      </Link>
       <Tabs defaultValue="instructions">
         <TabsList>
           <TabsTrigger value="instructions">Instructions</TabsTrigger>

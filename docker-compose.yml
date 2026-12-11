@@ -75,6 +75,15 @@ services:
       migrate:
         condition: service_completed_successfully
 
+  # MailPrint: reads sent mail and builds the writing profile, on its own queue so long
+  # learning jobs never delay replies to new email.
+  learner:
+    <<: *backend
+    command: ["celery", "-A", "app.workers.celery_app", "worker", "--loglevel=INFO", "--concurrency=1", "-Q", "learning", "-n", "learner@%h"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
   beat:
     <<: *backend
     command: ["celery", "-A", "app.workers.celery_app", "beat", "--loglevel=INFO", "--schedule=/tmp/celerybeat-schedule"]

@@ -16,6 +16,8 @@ from app.integrations.email.base import (
     HistoryExpiredError,
     HistoryPage,
     MailboxProfile,
+    MessageNotFoundError,
+    MessagePage,
     NormalizedMessage,
     OutgoingReply,
 )
@@ -72,13 +74,24 @@ class FakeMailbox:
         self.labels: list[tuple[str, str]] = []
         self.fail_send: Exception | None = None
         self.history_expired = False
+        self.vanished: set[str] = set()
         self.watch_calls = 0
+        self.deleted: list[tuple[int, str]] = []  # (history id at deletion, message id)
         self._next = 0
 
     def deliver(self, message: NormalizedMessage) -> None:
         self.messages[message.provider_message_id] = message
         self.history.append(message.provider_message_id)
         self.history_id += 1
+
+    def vanish(self, message_id: str) -> None:
+        """Like Gmail after a delete: still listed in history, but fetching it 404s."""
+        self.vanished.add(message_id)
+
+    def delete(self, message_id: str) -> None:
+        self.messages.pop(message_id, None)
+        self.history_id += 1
+        self.deleted.append((self.history_id, message_id))
 
     def provider(self, _account_id: uuid.UUID | None = None) -> "FakeProvider":
         return FakeProvider(self)
@@ -92,17 +105,42 @@ class FakeProvider:
         return MailboxProfile(self.box.address, str(self.box.history_id))
 
     async def fetch_message(self, message_id: str) -> NormalizedMessage:
+        if message_id in self.box.vanished:
+            raise MessageNotFoundError(message_id)
         return self.box.messages[message_id]
 
     async def fetch_thread(self, thread_id: str) -> list[NormalizedMessage]:
         return [m for m in self.box.messages.values() if m.provider_thread_id == thread_id]
 
-    async def get_message_history(self, start_history_id: str) -> HistoryPage:
+    async def get_message_history(self, start_history_id: str, label: str = "INBOX") -> HistoryPage:
         if self.box.history_expired:
             raise HistoryExpiredError(start_history_id)
         start = int(start_history_id)
-        first = len(self.box.history) - (self.box.history_id - start)
-        return HistoryPage(self.box.history[max(first, 0) :], str(self.box.history_id))
+        deletions_since = sum(1 for at, _ in self.box.deleted if at > start)
+        first = len(self.box.history) - (self.box.history_id - start - deletions_since)
+        added = [
+            mid
+            for mid in self.box.history[max(first, 0) :]
+            if mid in self.box.messages and label in self.box.messages[mid].label_ids
+        ]
+        deleted = [mid for at, mid in self.box.deleted if at > start] if label == "SENT" else []
+        return HistoryPage(added, str(self.box.history_id), deleted)
+
+    async def list_sent_ids(
+        self, newer_than_days: int, page_token: str | None = None, page_size: int = 50
+    ) -> MessagePage:
+        sent = [
+            mid
+            for mid in reversed(self.box.history)
+            if mid in self.box.messages and "SENT" in self.box.messages[mid].label_ids
+        ]
+        start = int(page_token or 0)
+        page = sent[start : start + page_size]
+        more = start + page_size < len(sent)
+        return MessagePage(page, str(start + page_size) if more else None)
+
+    async def draft_exists(self, draft_id: str) -> bool:
+        return draft_id in self.box.drafts
 
     async def list_recent_inbox_ids(self, newer_than_days: int) -> list[str]:
         return list(self.box.history)
@@ -215,6 +253,20 @@ class RecordingQueue:
         self.processed: list[uuid.UUID] = []
         self.scheduled: list[tuple[uuid.UUID, datetime]] = []
         self.indexed: list[uuid.UUID] = []
+        self.sent_ingests: list[tuple[uuid.UUID, list[str], list[str]]] = []
+        self.backfills: list[uuid.UUID] = []
+        self.builds: list[tuple[uuid.UUID, str]] = []
+
+    def mailprint_ingest(
+        self, account_id: uuid.UUID, message_ids: list[str], deleted_ids: list[str]
+    ) -> None:
+        self.sent_ingests.append((account_id, message_ids, deleted_ids))
+
+    def mailprint_backfill(self, account_id: uuid.UUID) -> None:
+        self.backfills.append(account_id)
+
+    def mailprint_build(self, account_id: uuid.UUID, reason: str) -> None:
+        self.builds.append((account_id, reason))
 
     def sync_account(self, account_id: uuid.UUID) -> None:
         self.synced.append(account_id)

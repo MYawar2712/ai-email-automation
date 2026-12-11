@@ -140,6 +140,30 @@ class EmailDraft(UUIDPrimaryKeyMixin, OrganizationOwnedMixin, TimestampMixin, Ba
     last_error: Mapped[str | None] = mapped_column(String(500))
 
 
+class RevisionAuthor:
+    AI = "ai"
+    AI_REGENERATED = "ai_regenerated"
+    USER_APP = "user_app"  # edited in this app
+    USER_GMAIL = "user_gmail"  # the text the owner finally sent from Gmail
+
+
+class DraftRevision(UUIDPrimaryKeyMixin, OrganizationOwnedMixin, TimestampMixin, Base):
+    """Every version of a draft, so the AI original survives edits (MailPrint learns from the
+    difference between what the AI wrote and what the owner actually sent)."""
+
+    __tablename__ = "email_draft_revisions"
+    __table_args__ = (UniqueConstraint("draft_id", "revision"),)
+
+    draft_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("email_drafts.id", ondelete="CASCADE"), index=True
+    )
+    revision: Mapped[int] = mapped_column(Integer)
+    author: Mapped[str] = mapped_column(String(20))
+    subject: Mapped[str] = mapped_column(String(1000))
+    body_encrypted: Mapped[str] = mapped_column(Text)
+    guidance: Mapped[str | None] = mapped_column(String(1000))
+
+
 class Approval(UUIDPrimaryKeyMixin, OrganizationOwnedMixin, TimestampMixin, Base):
     """Who did what to a draft (approve/reject/edit/regenerate/cancel)."""
 

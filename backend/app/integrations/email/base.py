@@ -69,10 +69,21 @@ class MailboxProfile:
 class HistoryPage:
     message_ids: list[str]
     history_id: str
+    deleted_ids: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class MessagePage:
+    message_ids: list[str]
+    next_page_token: str | None
 
 
 class HistoryExpiredError(Exception):
     """The stored sync cursor is too old; a full reconciliation is required."""
+
+
+class MessageNotFoundError(Exception):
+    """The message no longer exists (e.g. deleted after it showed up in history)."""
 
 
 class ReauthorizationRequiredError(Exception):
@@ -86,9 +97,17 @@ class EmailProvider(Protocol):
 
     async def fetch_thread(self, thread_id: str) -> list[NormalizedMessage]: ...
 
-    async def get_message_history(self, start_history_id: str) -> HistoryPage: ...
+    async def get_message_history(
+        self, start_history_id: str, label: str = "INBOX"
+    ) -> HistoryPage: ...
 
     async def list_recent_inbox_ids(self, newer_than_days: int) -> list[str]: ...
+
+    async def list_sent_ids(
+        self, newer_than_days: int, page_token: str | None = None, page_size: int = 50
+    ) -> MessagePage: ...
+
+    async def draft_exists(self, draft_id: str) -> bool: ...
 
     async def create_draft(self, reply: OutgoingReply) -> str: ...
 

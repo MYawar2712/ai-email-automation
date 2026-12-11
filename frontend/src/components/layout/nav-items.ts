@@ -2,6 +2,7 @@ import {
   Bot,
   BookOpen,
   CheckCheck,
+  Fingerprint,
   Inbox,
   LayoutDashboard,
   type LucideIcon,
@@ -26,6 +27,7 @@ export const NAV_GROUPS: NavGroup[] = [
     label: "Assistant",
     items: [
       { href: "/ai-settings", label: "AI settings", icon: Bot },
+      { href: "/mailprint", label: "MailPrint", icon: Fingerprint },
       { href: "/knowledge-base", label: "Knowledge base", icon: BookOpen },
       { href: "/automation", label: "Automation", icon: Workflow },
     ],

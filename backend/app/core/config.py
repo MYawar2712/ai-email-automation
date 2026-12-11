@@ -84,6 +84,8 @@ class Settings(BaseSettings):
     google_service_account_file: str | None = None
     # Fallback/catch-up sync interval when push notifications are missed.
     gmail_reconcile_interval_seconds: int = 15 * 60
+    # How often to check connected mailboxes for new mail (0 = off; rely on Pub/Sub push).
+    gmail_poll_interval_seconds: int = 5
 
     # --- LangSmith (eval runs only; live mail is never traced) -------------------------
     langsmith_api_key: SecretStr | None = None

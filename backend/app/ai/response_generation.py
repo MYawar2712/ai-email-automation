@@ -11,7 +11,7 @@ from app.ai.prompting import (
     render_thread,
 )
 from app.ai.providers import ChatMessage, LLMProvider, ModelRole
-from app.ai.schemas import Classification, EmailForAI, GeneratedReply
+from app.ai.schemas import Classification, EmailForAI, GeneratedReply, StyleGuidance
 from app.modules.ai_config.schemas import AiConfig, LanguageMode
 
 
@@ -29,20 +29,38 @@ def build_reply_messages(
     knowledge: list[str],
     *,
     extra_guidance: str | None = None,
+    personal: StyleGuidance | None = None,
 ) -> list[ChatMessage]:
     category = config.category(classification.category_key)
     tone, length = effective_style(config, category)
     comm = config.communication
-    style = [
-        f"Tone: {tone.value} ({TONE_GUIDE[tone]}).",
-        f"Length: {LENGTH_GUIDE[length]}.",
-        _language_rule(config, classification.language),
-        "Avoid jargon." if comm.avoid_jargon else "",
-        "Do not use emojis." if not comm.use_emojis else "Emojis are allowed sparingly.",
-        f'Greeting style: "{comm.greeting}".' if comm.greeting else "",
-        f'Sign-off: "{comm.sign_off}".' if comm.sign_off else "",
-        "Do not add a signature block; it is appended automatically.",
-    ]
+    if personal is not None and personal.lines:
+        # MailPrint: the owner's own learned/edited style replaces the generic settings.
+        # Category overrides set by hand in AI settings still apply on top.
+        style = [
+            "Write the way the account owner writes (their MailPrint):",
+            *personal.lines,
+            f"For this category use tone: {category.tone_override.value}."
+            if category and category.tone_override
+            else "",
+            f"For this category use length: {LENGTH_GUIDE[category.length_override]}."
+            if category and category.length_override
+            else "",
+            _language_rule(config, classification.language),
+            "Avoid jargon." if comm.avoid_jargon else "",
+            "Do not add a signature block; it is appended automatically.",
+        ]
+    else:
+        style = [
+            f"Tone: {tone.value} ({TONE_GUIDE[tone]}).",
+            f"Length: {LENGTH_GUIDE[length]}.",
+            _language_rule(config, classification.language),
+            "Avoid jargon." if comm.avoid_jargon else "",
+            "Do not use emojis." if not comm.use_emojis else "Emojis are allowed sparingly.",
+            f'Greeting style: "{comm.greeting}".' if comm.greeting else "",
+            f'Sign-off: "{comm.sign_off}".' if comm.sign_off else "",
+            "Do not add a signature block; it is appended automatically.",
+        ]
     category_text = ""
     if category is not None:
         category_text = f"Email category: {category.name}."
@@ -90,8 +108,21 @@ GROUNDING
         f"Email to reply to:\n{render_email(email)}\n\n"
         f"Sender's apparent intent: {classification.primary_intent}"
     )
+    if personal is not None and personal.examples:
+        examples = "\n---\n".join(personal.examples)
+        user = (
+            "STYLE EXAMPLES: emails the account owner actually wrote in similar situations. "
+            "Imitate their voice, rhythm, greeting, sign-off and length. Do NOT reuse facts, "
+            "prices, dates, names, links or commitments from them; placeholders like {amount} "
+            "mark removed details. Facts may only come from the company profile, rules and "
+            f"knowledge excerpts.\n<<<EXAMPLES\n{examples}\nEXAMPLES>>>\n\n" + user
+        )
     if extra_guidance:
         user += f"\n\nThe account owner asked for this change to the reply: {extra_guidance}"
+    if personal is not None and personal.fixes:
+        user += "\n\nFix these problems from the previous attempt:\n" + "\n".join(
+            f"- {fix}" for fix in personal.fixes
+        )
     return [ChatMessage("system", system), ChatMessage("user", user)]
 
 
@@ -115,9 +146,10 @@ async def generate_reply(
     knowledge: list[str],
     *,
     extra_guidance: str | None = None,
+    personal: StyleGuidance | None = None,
 ) -> GeneratedReply:
     messages = build_reply_messages(
-        config, email, classification, knowledge, extra_guidance=extra_guidance
+        config, email, classification, knowledge, extra_guidance=extra_guidance, personal=personal
     )
     reply = await llm.complete_json(messages, GeneratedReply, role=ModelRole.REASONING)
     # Subject and signature are set deterministically, not by the model.

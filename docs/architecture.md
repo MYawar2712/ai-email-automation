@@ -6,6 +6,9 @@ A multi-tenant AI email automation platform. **v0 is single-user** (the owner's 
 the schema is multi-tenant-ready (`organization_id` on every owned row, repository-level
 scoping), but multi-user features are deferred to v1. See `implementation-roadmap.md`.
 
+MailPrint (personal writing-style learning from the owner's sent mail) is built on top of this;
+see `style-learning-architecture.md`. It runs on its own `learning` queue and `learner` worker.
+
 ## System overview
 
 ```

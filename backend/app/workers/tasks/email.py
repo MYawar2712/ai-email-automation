@@ -31,6 +31,19 @@ class CeleryDispatcher:
     def index_document(self, document_id: uuid.UUID) -> None:
         index_document.delay(str(document_id))
 
+    def mailprint_ingest(
+        self, account_id: uuid.UUID, message_ids: list[str], deleted_ids: list[str]
+    ) -> None:
+        celery_app.send_task(
+            "mailprint.ingest_sent", args=(str(account_id), message_ids, deleted_ids)
+        )
+
+    def mailprint_backfill(self, account_id: uuid.UUID) -> None:
+        celery_app.send_task("mailprint.backfill_page", args=(str(account_id),))
+
+    def mailprint_build(self, account_id: uuid.UUID, reason: str) -> None:
+        celery_app.send_task("mailprint.build_profile", args=(str(account_id), reason))
+
 
 dispatch = CeleryDispatcher()
 
@@ -50,6 +63,11 @@ def handle_notification(event_id: str, email_address: str) -> bool:
 )
 def sync_account(self: Task[Any, Any], account_id: str) -> int:
     return run(lambda ctx: jobs.sync_account(ctx, dispatch, uuid.UUID(account_id)))
+
+
+@celery_app.task(name="gmail.poll", expires=10, ignore_result=True)
+def poll() -> int:
+    return run(lambda ctx: jobs.poll_all(ctx, dispatch))
 
 
 @celery_app.task(name="gmail.reconcile_all")

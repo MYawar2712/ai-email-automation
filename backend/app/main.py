@@ -15,6 +15,7 @@ from app.api.routes import (
     health,
     integrations,
     knowledge,
+    mailprint,
     organizations,
 )
 from app.core.config import Settings, get_settings
@@ -71,6 +72,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         emails.router,
         automation.router,
         knowledge.router,
+        mailprint.router,
     ):
         app.include_router(router, prefix=settings.api_prefix)
     return app

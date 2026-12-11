@@ -17,7 +17,7 @@ from app.integrations.email.base import ReauthorizationRequiredError
 from app.modules.automation import service as automation
 from app.modules.automation.models import AutomationSettings
 from app.modules.email_accounts.models import EmailAccount, EmailAccountStatus
-from app.modules.emails.ingestion import sync_mailbox
+from app.modules.emails.ingestion import sync_mailbox_full
 from app.modules.emails.models import (
     DraftStatus,
     Email,
@@ -27,6 +27,7 @@ from app.modules.emails.models import (
 )
 from app.modules.emails.outbound import SendResult, send_draft
 from app.modules.knowledge_base import service as knowledge
+from app.modules.mailprint.store import active_settings
 from app.workers.runtime import WorkerContext
 from app.workflows.email_pipeline import PipelineDeps, PipelineResult, process_email
 
@@ -34,6 +35,7 @@ log = structlog.get_logger(__name__)
 
 SYNC_LOCK_SECONDS = 300
 EMAIL_LOCK_SECONDS = 900
+POLL_DEDUPE_SECONDS = 4
 
 
 class Dispatcher(Protocol):
@@ -42,6 +44,10 @@ class Dispatcher(Protocol):
     def process_email(self, email_id: uuid.UUID) -> None: ...
 
     def send_draft_at(self, draft_id: uuid.UUID, eta: datetime) -> None: ...
+
+    def mailprint_ingest(
+        self, account_id: uuid.UUID, message_ids: list[str], deleted_ids: list[str]
+    ) -> None: ...
 
 
 def pipeline_deps(ctx: WorkerContext) -> PipelineDeps:
@@ -96,7 +102,11 @@ async def sync_account(ctx: WorkerContext, dispatch: Dispatcher, account_id: uui
     provider = ctx.provider_for(account_id)
     try:
         async with ctx.session_factory() as session:
-            new_ids = await sync_mailbox(session, Encryptor(ctx.settings), account_id, provider)
+            learning = await active_settings(session, account_id) is not None
+            result = await sync_mailbox_full(
+                session, Encryptor(ctx.settings), account_id, provider, include_sent=learning
+            )
+        new_ids = result.new_email_ids
     except ReauthorizationRequiredError:
         log.warning("gmail.reauth_required", account_id=str(account_id))
         return 0
@@ -114,9 +124,29 @@ async def sync_account(ctx: WorkerContext, dispatch: Dispatcher, account_id: uui
         await ctx.redis.delete(lock)
     for email_id in new_ids:
         dispatch.process_email(email_id)
+    if result.sent_message_ids or result.deleted_sent_ids:
+        dispatch.mailprint_ingest(account_id, result.sent_message_ids, result.deleted_sent_ids)
     if await ctx.redis.getdel(again):
         dispatch.sync_account(account_id)
     return len(new_ids)
+
+
+async def poll_all(ctx: WorkerContext, dispatch: Dispatcher) -> int:
+    """Frequent check for new mail: queue a sync per connected mailbox. Cheap when nothing
+    changed (one History call); the sync lock means overlapping polls never pile up."""
+    async with ctx.session_factory() as session:
+        accounts = (
+            await session.scalars(
+                select(EmailAccount.id).where(EmailAccount.status == EmailAccountStatus.CONNECTED)
+            )
+        ).all()
+    queued = 0
+    for account_id in accounts:
+        # Skip if a sync is already running or queued recently; it will pick up new mail.
+        if await ctx.redis.set(f"poll:queued:{account_id}", "1", nx=True, ex=POLL_DEDUPE_SECONDS):
+            dispatch.sync_account(account_id)
+            queued += 1
+    return queued
 
 
 async def reconcile_all(ctx: WorkerContext, dispatch: Dispatcher) -> None:

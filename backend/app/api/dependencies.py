@@ -134,6 +134,10 @@ class TaskQueue(Protocol):
 
     def index_document(self, document_id: uuid.UUID) -> None: ...
 
+    def mailprint_backfill(self, account_id: uuid.UUID) -> None: ...
+
+    def mailprint_build(self, account_id: uuid.UUID, reason: str) -> None: ...
+
 
 def get_task_queue(request: Request) -> TaskQueue:
     queue: TaskQueue | None = getattr(request.app.state, "task_queue", None)

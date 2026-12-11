@@ -35,6 +35,11 @@ class ConflictError(AppError):
     code = "conflict"
 
 
+class InvalidInputError(AppError):
+    status_code = 422
+    code = "invalid_input"
+
+
 class AIUnavailableError(AppError):
     status_code = 503
     code = "ai_unavailable"

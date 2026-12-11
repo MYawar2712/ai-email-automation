@@ -569,3 +569,48 @@ async def test_reconcile_requeues_stuck_mail_but_not_while_paused(
     paused = RecordingQueue()
     await jobs.reconcile_all(ctx, paused)
     assert paused.processed == []
+
+
+async def test_poll_queues_a_sync_per_mailbox_without_piling_up(
+    account_id: uuid.UUID,
+    db_app: Any,
+    test_settings: Settings,
+    fake_llm: FakeLLM,
+    mailbox: FakeMailbox,
+) -> None:
+    ctx = _ctx(db_app, test_settings, fake_llm, mailbox)
+    await ctx.redis.delete(f"poll:queued:{account_id}")
+    first, second = RecordingQueue(), RecordingQueue()
+    assert await jobs.poll_all(ctx, first) == 1
+    assert first.synced == [account_id]
+    # Polled again within the same few seconds: nothing extra is queued.
+    assert await jobs.poll_all(ctx, second) == 0
+    assert second.synced == []
+
+
+def test_beat_polls_gmail_every_five_seconds() -> None:
+    from app.workers.celery_app import celery_app
+
+    entry = celery_app.conf.beat_schedule["gmail-poll"]
+    assert entry["task"] == "gmail.poll"
+    assert entry["schedule"] == 5.0
+
+
+async def test_sync_skips_a_message_deleted_after_it_arrived(
+    account_id: uuid.UUID,
+    db_session_factory: Factory,
+    test_settings: Settings,
+    mailbox: FakeMailbox,
+) -> None:
+    """History still lists a message the owner has since deleted; fetching it 404s. That must
+    not fail the whole sync (which would retry forever and block all new mail)."""
+    gone = make_message(subject="Deleted before we fetched it")
+    mailbox.deliver(gone)
+    mailbox.vanish(gone.provider_message_id)
+    mailbox.deliver(make_message(subject="Real question"))
+    async with db_session_factory() as s:
+        ids = await sync_mailbox(s, Encryptor(test_settings), account_id, mailbox.provider())
+    assert len(ids) == 1
+    async with db_session_factory() as s:
+        account = await s.get(EmailAccount, account_id)
+        assert account is not None and account.last_error is None

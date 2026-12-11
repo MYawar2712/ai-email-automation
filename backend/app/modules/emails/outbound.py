@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import structlog
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.crypto import Encryptor
@@ -22,7 +22,15 @@ from app.integrations.email.base import Address, EmailProvider, OutgoingReply
 from app.integrations.email.gmail.client import GmailApiError
 from app.modules.automation.audit import audit
 from app.modules.email_accounts.models import EmailAccount
-from app.modules.emails.models import DraftStatus, Email, EmailDraft, EmailStatus, EmailThread
+from app.modules.emails.models import (
+    DraftRevision,
+    DraftStatus,
+    Email,
+    EmailDraft,
+    EmailStatus,
+    EmailThread,
+    RevisionAuthor,
+)
 
 log = structlog.get_logger(__name__)
 
@@ -93,6 +101,37 @@ class NewDraft:
     scheduled_send_at: datetime | None = None
     created_by: str = "ai"
     edited: bool = False
+    revision_author: str = RevisionAuthor.AI
+    guidance: str | None = None
+
+
+async def add_revision(
+    session: AsyncSession,
+    enc: Encryptor,
+    draft: EmailDraft,
+    author: str,
+    *,
+    subject: str,
+    body: str,
+    guidance: str | None = None,
+) -> None:
+    """Keep every version of a draft (MailPrint compares the AI original with the final)."""
+    last = (
+        await session.scalar(
+            select(func.max(DraftRevision.revision)).where(DraftRevision.draft_id == draft.id)
+        )
+    ) or 0
+    session.add(
+        DraftRevision(
+            organization_id=draft.organization_id,
+            draft_id=draft.id,
+            revision=last + 1,
+            author=author,
+            subject=subject[:1000],
+            body_encrypted=enc.encrypt(body),
+            guidance=(guidance or "")[:1000] or None,
+        )
+    )
 
 
 async def create_draft(
@@ -128,6 +167,15 @@ async def create_draft(
     )
     session.add(draft)
     await session.flush()
+    await add_revision(
+        session,
+        enc,
+        draft,
+        data.revision_author,
+        subject=data.subject,
+        body=data.body,
+        guidance=data.guidance,
+    )
     return draft
 
 
@@ -138,6 +186,8 @@ async def update_draft_content(
     draft: EmailDraft,
     subject: str,
     body: str,
+    *,
+    author: str = RevisionAuthor.USER_APP,
 ) -> None:
     email = await session.get(Email, draft.email_id)
     email = must(email, "email")
@@ -157,6 +207,7 @@ async def update_draft_content(
         draft.provider_draft_id = await provider.create_draft(outgoing)
     draft.subject = subject
     draft.body_encrypted = enc.encrypt(body)
+    await add_revision(session, enc, draft, author, subject=subject, body=body)
 
 
 @dataclass(frozen=True)

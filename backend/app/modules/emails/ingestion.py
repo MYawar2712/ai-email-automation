@@ -6,7 +6,7 @@ lost emails (the unique (account, provider_message_id) constraint is the final g
 """
 
 import uuid
-from dataclasses import asdict
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 
 import structlog
@@ -18,6 +18,7 @@ from app.core.crypto import Encryptor
 from app.integrations.email.base import (
     EmailProvider,
     HistoryExpiredError,
+    MessageNotFoundError,
     NormalizedMessage,
 )
 from app.modules.email_accounts.models import EmailAccount, EmailAccountStatus
@@ -89,6 +90,14 @@ async def store_message(
     return new_id if new_id is not None and reason is None else None
 
 
+@dataclass
+class SyncResult:
+    new_email_ids: list[uuid.UUID] = field(default_factory=list)
+    # Sent mail for MailPrint (only collected when it is switched on for the mailbox).
+    sent_message_ids: list[str] = field(default_factory=list)
+    deleted_sent_ids: list[str] = field(default_factory=list)
+
+
 async def sync_mailbox(
     session: AsyncSession,
     enc: Encryptor,
@@ -96,20 +105,47 @@ async def sync_mailbox(
     provider: EmailProvider,
 ) -> list[uuid.UUID]:
     """Fetch everything new since the stored cursor. Returns ids of emails to process."""
+    return (await sync_mailbox_full(session, enc, account_id, provider)).new_email_ids
+
+
+async def _sent_changes(provider: EmailProvider, cursor: str) -> tuple[list[str], list[str]]:
+    try:
+        page = await provider.get_message_history(cursor, "SENT")
+        return page.message_ids, page.deleted_ids
+    except HistoryExpiredError:
+        recent = await provider.list_sent_ids(newer_than_days=2, page_size=100)
+        return recent.message_ids, []
+
+
+async def sync_mailbox_full(
+    session: AsyncSession,
+    enc: Encryptor,
+    account_id: uuid.UUID,
+    provider: EmailProvider,
+    *,
+    include_sent: bool = False,
+) -> SyncResult:
+    """Inbox (and optionally Sent) changes since the stored cursor. Both passes share one
+    cursor, which only advances once both have been read, so nothing is skipped."""
     account = await session.get(EmailAccount, account_id, with_for_update=True)
     if account is None or account.status != EmailAccountStatus.CONNECTED:
-        return []
+        return SyncResult()
     if not account.history_id:
         account.history_id = (await provider.get_profile()).history_id
         await session.commit()
-        return []
+        return SyncResult()
+    cursor = account.history_id
     try:
-        page = await provider.get_message_history(account.history_id)
+        page = await provider.get_message_history(cursor)
         message_ids, new_cursor = page.message_ids, page.history_id
     except HistoryExpiredError:
         log.warning("gmail.history_expired", account_id=str(account.id))
         message_ids = await provider.list_recent_inbox_ids(newer_than_days=2)
         new_cursor = (await provider.get_profile()).history_id
+    sent_ids: list[str] = []
+    deleted_sent: list[str] = []
+    if include_sent:
+        sent_ids, deleted_sent = await _sent_changes(provider, cursor)
 
     to_process: list[uuid.UUID] = []
     known = set(
@@ -125,7 +161,10 @@ async def sync_mailbox(
     for message_id in message_ids:
         if message_id in known:
             continue
-        message = await provider.fetch_message(message_id)
+        try:
+            message = await provider.fetch_message(message_id)
+        except MessageNotFoundError:
+            continue  # deleted since it arrived; nothing to answer
         # Only mail received after the mailbox was connected (protects against reconciling
         # the backlog of an expired history cursor into replies to stale threads).
         if account.created_at and message.received_at < account.created_at:
@@ -139,4 +178,4 @@ async def sync_mailbox(
     await session.commit()
     if message_ids:
         log.info("gmail.synced", account_id=str(account.id), new=len(to_process))
-    return to_process
+    return SyncResult(to_process, sent_ids, deleted_sent)

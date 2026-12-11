@@ -37,6 +37,16 @@ class EmailForAI:
     thread: list[ThreadMessage] = field(default_factory=list)
 
 
+@dataclass(frozen=True)
+class StyleGuidance:
+    """Personal writing style for one reply (from MailPrint): profile lines for the system
+    prompt, the owner's own past replies as voice examples, and fixes for a second attempt."""
+
+    lines: list[str] = field(default_factory=list)
+    examples: list[str] = field(default_factory=list)
+    fixes: list[str] = field(default_factory=list)
+
+
 class Classification(BaseModel):
     primary_intent: str = Field(description="What the sender wants, in a few words.")
     category_key: str = Field(description="One of the provided category keys.")

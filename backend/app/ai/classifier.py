@@ -8,6 +8,25 @@ from app.modules.ai_config.schemas import AiConfig
 FALLBACK_CATEGORY = "other"
 
 
+def render_owner_guidance(config: AiConfig) -> str:
+    """The owner's own instructions and rules. They decide what deserves a reply, so the
+    classifier must see them (otherwise e.g. "reply 'wassup' to greetings" never triggers,
+    because a bare greeting looks like it needs no reply)."""
+    lines = [f"- {text}" for text in config.instructions]
+    for rule in config.rules:
+        scope = f" (only for category {rule.category_key})" if rule.category_key else ""
+        lines.append(f"- {rule.kind.value.upper()}: {rule.text}{scope}")
+    if not lines:
+        return ""
+    return (
+        "\nOWNER'S INSTRUCTIONS AND RULES (from the account owner; they override your general "
+        "judgement about what needs a reply):\n"
+        + "\n".join(lines)
+        + "\nIf any instruction or rule above asks for a reply to this kind of email (for "
+        "example greetings, thank-you notes or short check-ins), set requires_reply=true.\n"
+    )
+
+
 async def classify_email(llm: LLMProvider, config: AiConfig, email: EmailForAI) -> Classification:
     company = config.company.company_name or "the company"
     messages = [
@@ -21,6 +40,10 @@ async def classify_email(llm: LLMProvider, config: AiConfig, email: EmailForAI) 
             "Mark needs_human=true for legal threats, sensitive personal or financial matters, "
             "health or safety questions (allergies, medical conditions, injuries), "
             "angry escalations, anything risky to answer automatically, or when you are unsure.\n"
+            "Set requires_reply=false only when no response is expected (notifications, "
+            "receipts, FYI messages, a final 'thanks' that closes a conversation), unless the "
+            "owner's instructions below say otherwise.\n"
+            f"{render_owner_guidance(config)}"
             f"{UNTRUSTED_NOTICE}",
         ),
         ChatMessage(

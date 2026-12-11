@@ -1,7 +1,11 @@
 """The email processing workflow, as a LangGraph state graph.
 
-    load -> screen -> classify -> route --(no reply)--------------------------> finish
-                                       \\-> retrieve -> generate -> validate -> decide -> finish
+    load -> screen -> classify -> route --(no reply)----------------------------------> finish
+                                       \\-> personalize -> retrieve -> generate -> validate
+                                                                         -> decide -> finish
+
+personalize (MailPrint, when switched on): contact, context and the owner's writing profile;
+generate then checks the draft against that profile and retries once with concrete fixes.
 
 Every node persists its result, and re-running the graph for the same email reuses what is
 already stored (classification, draft), so Celery retries are safe. Decrypted email text only
@@ -64,7 +68,9 @@ from app.modules.emails.outbound import (
 )
 from app.modules.knowledge_base import service as knowledge
 from app.modules.knowledge_base.embeddings import EmbeddingError, EmbeddingProvider
-from app.modules.validation.validator import ValidationResult, validate_reply
+from app.modules.mailprint.runtime import StylePlan, prepare_style, review_draft
+from app.modules.mailprint.style_check import StyleIssue
+from app.modules.validation.validator import Issue, ValidationResult, validate_reply
 
 log = structlog.get_logger(__name__)
 
@@ -118,6 +124,8 @@ class State(TypedDict, total=False):
     route: RouteDecision
     knowledge: list[str]
     knowledge_sources: list[str]
+    style_plan: StylePlan | None
+    style_issues: list[StyleIssue]
     reply: GeneratedReply
     validation: ValidationResult
     decision: FinalDecision
@@ -163,6 +171,13 @@ async def _thread_history(
         )
     items.sort(key=lambda pair: pair[0])
     return [m for _, m in items[-THREAD_HISTORY_MESSAGES:]]
+
+
+def _mailprint_decision(state: State) -> dict[str, Any]:
+    plan = state.get("style_plan")
+    if plan is None:
+        return {}
+    return {"mailprint": plan.as_decision(state.get("style_issues", []))}
 
 
 def build_graph(deps: PipelineDeps) -> Any:
@@ -284,6 +299,28 @@ def build_graph(deps: PipelineDeps) -> Any:
             ),
         }
 
+    async def personalize(state: State) -> State:
+        loaded = state["loaded"]
+        async with deps.session_factory() as session:
+            account = must(await session.get(EmailAccount, loaded.account_id), "account")
+            plan = await prepare_style(
+                session,
+                enc,
+                deps.embedder,
+                account,
+                loaded.config,
+                sender_email=loaded.email.sender_email,
+                sender_name=loaded.email.sender_name,
+                subject=loaded.email.subject,
+                body=loaded.email.body,
+                category_key=state["classification"].category_key,
+            )
+            await session.commit()
+        detail = (
+            {"context": plan.context.key, "examples": len(plan.examples)} if plan else {"off": True}
+        )
+        return {"style_plan": plan, "steps": _step(state, "personalize", **detail)}
+
     async def retrieve(state: State) -> State:
         loaded = state["loaded"]
         if deps.embedder is None:
@@ -307,10 +344,49 @@ def build_graph(deps: PipelineDeps) -> Any:
             existing = await active_draft(session, state["email_id"])
         if existing is not None:  # a previous attempt already got this far
             return {"stop": "draft already exists", "steps": _step(state, "generate", reused=True)}
+        plan = state.get("style_plan")
         reply = await generate_reply(
-            deps.llm, loaded.config, loaded.email, state["classification"], state["knowledge"]
+            deps.llm,
+            loaded.config,
+            loaded.email,
+            state["classification"],
+            state["knowledge"],
+            personal=plan.guidance() if plan else None,
         )
-        return {"reply": reply, "steps": _step(state, "generate", confidence=reply.confidence)}
+        issues: list[StyleIssue] = []
+        if plan is not None:
+            issues = review_draft(
+                plan,
+                reply.body,
+                loaded.config,
+                email_body=loaded.email.body,
+                knowledge=state["knowledge"],
+            )
+            if issues:  # one more attempt with concrete fixes
+                retry = await generate_reply(
+                    deps.llm,
+                    loaded.config,
+                    loaded.email,
+                    state["classification"],
+                    state["knowledge"],
+                    personal=plan.guidance([i.fix for i in issues]),
+                )
+                retry_issues = review_draft(
+                    plan,
+                    retry.body,
+                    loaded.config,
+                    email_body=loaded.email.body,
+                    knowledge=state["knowledge"],
+                )
+                if len(retry_issues) <= len(issues):
+                    reply, issues = retry, retry_issues
+        return {
+            "reply": reply,
+            "style_issues": issues,
+            "steps": _step(
+                state, "generate", confidence=reply.confidence, style_issues=len(issues)
+            ),
+        }
 
     async def validate(state: State) -> State:
         loaded = state["loaded"]
@@ -324,6 +400,9 @@ def build_graph(deps: PipelineDeps) -> Any:
             own_address=loaded.own_address,
             knowledge=state["knowledge"],
         )
+        for issue in state.get("style_issues", []):
+            # Style mismatches are informational; copying facts from old emails is blocking.
+            result.issues.append(Issue(f"style_{issue.code}", issue.message, issue.blocking))
         return {"validation": result, "steps": _step(state, "validate", passed=result.passed)}
 
     async def decide(state: State) -> State:
@@ -389,6 +468,7 @@ def build_graph(deps: PipelineDeps) -> Any:
                                 "injection_score": state.get("injection_score"),
                                 "reply_confidence": reply.confidence,
                                 "knowledge_sources": state.get("knowledge_sources", []),
+                                **_mailprint_decision(state),
                             },
                             validation=state["validation"].as_dict(),
                             missing_information=reply.missing_information,
@@ -439,7 +519,7 @@ def build_graph(deps: PipelineDeps) -> Any:
         return END if state.get("stop") else "screen"
 
     def after_classify(state: State) -> str:
-        return "retrieve" if state["route"].generate else "finish"
+        return "personalize" if state["route"].generate else "finish"
 
     def after_generate(state: State) -> str:
         return END if state.get("stop") else "validate"
@@ -449,6 +529,7 @@ def build_graph(deps: PipelineDeps) -> Any:
         ("load", load),
         ("screen", screen),
         ("classify", classify),
+        ("personalize", personalize),
         ("retrieve", retrieve),
         ("generate", generate),
         ("validate", validate),
@@ -459,7 +540,8 @@ def build_graph(deps: PipelineDeps) -> Any:
     graph.add_edge(START, "load")
     graph.add_conditional_edges("load", after_load, ["screen", END])
     graph.add_edge("screen", "classify")
-    graph.add_conditional_edges("classify", after_classify, ["retrieve", "finish"])
+    graph.add_conditional_edges("classify", after_classify, ["personalize", "finish"])
+    graph.add_edge("personalize", "retrieve")
     graph.add_edge("retrieve", "generate")
     graph.add_conditional_edges("generate", after_generate, ["validate", END])
     graph.add_edge("validate", "decide")

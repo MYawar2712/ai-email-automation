@@ -10,7 +10,14 @@ from app.core.config import Settings
 
 log = structlog.get_logger(__name__)
 
-EmbeddingTask = Literal["passage", "query"]
+# passage/query: asymmetric search (questions vs documents); matching: symmetric similarity
+# (email vs email), used by MailPrint to find past replies to similar situations.
+EmbeddingTask = Literal["passage", "query", "matching"]
+_JINA_TASKS = {
+    "passage": "retrieval.passage",
+    "query": "retrieval.query",
+    "matching": "text-matching",
+}
 
 
 class EmbeddingError(Exception):
@@ -55,7 +62,7 @@ class JinaEmbeddings:
     async def _embed_batch(self, texts: list[str], task: EmbeddingTask) -> list[list[float]]:
         payload = {
             "model": self.model,
-            "task": f"retrieval.{task}",
+            "task": _JINA_TASKS[task],
             "dimensions": self._dimensions,
             "normalized": True,
             "input": texts,

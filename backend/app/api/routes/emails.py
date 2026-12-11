@@ -354,9 +354,16 @@ async def approve_draft(
 
 @router.post("/drafts/{draft_id}/reject", status_code=204)
 async def reject_draft(
-    draft_id: uuid.UUID, data: RejectIn, ctx: Admin, session: DbSession, providers: Providers
+    draft_id: uuid.UUID,
+    data: RejectIn,
+    ctx: Admin,
+    session: DbSession,
+    settings: AppSettings,
+    providers: Providers,
 ) -> None:
-    await approvals.reject(session, providers, _actor(ctx), draft_id, data.note)
+    await approvals.reject(
+        session, providers, Encryptor(settings), _actor(ctx), draft_id, data.note
+    )
 
 
 @router.post("/drafts/{draft_id}/cancel", status_code=204)
