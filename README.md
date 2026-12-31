@@ -27,6 +27,12 @@ from your edits.
 > **Status:** v0, built for a single user running it locally. Automated tests use a fake Gmail;
 > testing against a real mailbox is the next step.
 
+<p align="center">
+  <img src="docs/assets/approvals.png" alt="Approvals page with drafted replies waiting for review" width="49%">
+  <img src="docs/assets/mailprint.png" alt="MailPrint page showing the learned greeting, sign-off and formality" width="49%">
+</p>
+<p align="center"><sub>The approvals queue and the learned writing profile, shown with sample data.</sub></p>
+
 ## How it learns your voice
 
 The style-learning feature is called **MailPrint**. It is off until you switch it on, and it uses
@@ -83,6 +89,17 @@ flowchart LR
 Every email is screened for prompt injection before it is classified. Replies draw on your writing
 profile, past replies and knowledge base. Your rule for each category decides where the reply goes,
 and an auto-send that fails any check goes to you for approval instead.
+
+## Engineering highlights
+
+- **The AI never decides to send.** A deterministic policy in plain code makes that call
+  ([policy.py](backend/app/modules/automation/policy.py)), using the checks and your rules.
+- **No automatic resends.** One worker claims each draft before sending, and a failed send is never
+  retried automatically ([outbound.py](backend/app/modules/emails/outbound.py)).
+- **Built to recover.** Each pipeline step saves its result and reuses it on retry, and a scheduled
+  job picks up emails whose processing was lost.
+- **Tested.** 179 backend tests run against real PostgreSQL and Redis with fake Gmail and AI
+  providers, alongside strict type checking and a separate AI evaluation set.
 
 ## Safety and privacy
 
@@ -163,9 +180,12 @@ synthetic scenarios are sent; live mail is never traced.
 
 ## Tests and checks
 
+The backend tests need PostgreSQL and Redis (`docker compose up -d db redis`) and a filled-in
+`backend/.env`.
+
 ```bash
 cd backend  && uv sync && uv run ruff check . && uv run ruff format --check . && uv run mypy app tests && uv run pytest
-cd frontend && pnpm lint && pnpm typecheck && pnpm build
+cd frontend && pnpm install && pnpm build && pnpm typecheck && pnpm lint
 ```
 
 ## Documentation
