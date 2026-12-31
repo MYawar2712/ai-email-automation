@@ -60,12 +60,12 @@ Little or no sent mail? A five-question quiz and pasted samples get it started.
 
 | Feature | What it does |
 |---|---|
-| ✍️ **Your writing style** | Drafts match how you write, and anything you set by hand always wins |
-| 📚 **Knowledge base** | Upload PDF, DOCX, TXT or MD files so replies use your real information |
-| 💬 **Plain-language setup** | Describe your business and rules in a sentence, then review the proposed changes |
-| ✅ **Approvals** | Approve, edit, reject, or regenerate a draft with guidance |
-| ⚙️ **Rules per category** | Ask first, save a Gmail draft, send automatically, or ignore |
-| 🕘 **Version history** | Compare and restore earlier AI settings and writing profiles |
+| **Your writing style** | Drafts match how you write, and anything you set by hand always wins |
+| **Knowledge base** | Upload PDF, DOCX, TXT or MD files so replies use your real information |
+| **Plain-language setup** | Describe your business and rules in a sentence, then review the proposed changes |
+| **Approvals** | Approve, edit, reject, or regenerate a draft with guidance |
+| **Rules per category** | Ask first, save a Gmail draft, send automatically, or ignore |
+| **Version history** | Compare and restore earlier AI settings and writing profiles |
 
 ## How an email is handled
 
