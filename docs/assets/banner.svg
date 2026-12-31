@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 340" role="img" aria-label="AI Email Automation: replies that sound like you wrote them">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4338ca"/><stop offset="1" stop-color="#a834d4"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="340" rx="20" fill="url(#bg)"/>
+  <g font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+    <text x="64" y="142" font-size="54" font-weight="700" fill="#fff">AI Email Automation</text>
+    <text x="64" y="196" font-size="27" fill="#fff">Replies that sound like you wrote them.</text>
+    <text x="64" y="240" font-size="20" fill="#e9defc">Learns your tone from sent mail. Drafts in Gmail.</text>
+  </g>
+  <g transform="translate(730 62)">
+    <rect width="330" height="92" rx="14" fill="#fff" fill-opacity=".16"/>
+    <circle cx="42" cy="46" r="18" fill="#fff" fill-opacity=".55"/>
+    <rect x="76" y="28" width="150" height="11" rx="5.5" fill="#fff" fill-opacity=".75"/>
+    <rect x="76" y="52" width="222" height="11" rx="5.5" fill="#fff" fill-opacity=".4"/>
+  </g>
+  <g transform="translate(790 172)">
+    <rect width="346" height="116" rx="14" fill="#fff"/>
+    <g font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="18" fill="#312e81">
+      <text x="24" y="36">Hi Sam,</text>
+      <text x="24" y="64">Sounds good, Tuesday works.</text>
+      <text x="24" y="92">Thanks,</text>
+    </g>
+    <rect x="234" y="76" width="92" height="26" rx="13" fill="#ede9fe"/>
+    <text x="280" y="94" text-anchor="middle" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#6d28d9">Your voice</text>
+  </g>
+</svg>
